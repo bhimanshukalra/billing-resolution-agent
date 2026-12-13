@@ -38,3 +38,17 @@ CREATE TABLE refunds (
     idempotency_key TEXT NOT NULL UNIQUE,
     created_at      TEXT NOT NULL
 ) STRICT;
+
+-- One request for a person's yes or no, for one refund. A run can ask once.
+CREATE TABLE approvals (
+    id           INTEGER PRIMARY KEY,
+    run_id       TEXT NOT NULL UNIQUE,
+    ticket_id    INTEGER NOT NULL REFERENCES tickets (id),
+    customer_id  INTEGER NOT NULL REFERENCES customers (id),
+    charge_id    INTEGER NOT NULL REFERENCES charges (id),
+    amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+    status       TEXT NOT NULL DEFAULT 'pending'
+                 CHECK (status IN ('pending', 'approved', 'rejected')),
+    created_at   TEXT NOT NULL,
+    expires_at   TEXT NOT NULL CHECK (expires_at > created_at)
+) STRICT;
