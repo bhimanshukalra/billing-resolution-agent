@@ -16,6 +16,7 @@ from agent.loop import (
     run_agent,
 )
 from agent.outcomes import Outcome, RunResult
+from agent.reply import HANDOVER
 from shop.db import connect, create_tables
 from shop.seed import seed
 from shop.tools import ReadTools
@@ -334,3 +335,15 @@ def test_arguments_sent_to_a_read_tool_are_ignored(
     _, client = run(db, reply(("get_charges", arguments)), finishes(**REFUSAL))
     charges = json.loads(client.requests[1][-1]["content"])
     assert [c["charge_id"] for c in charges] == [1001, 1002]
+
+
+def test_every_run_comes_with_a_drafted_reply(db: sqlite3.Connection) -> None:
+    result, _ = run(db, finishes(**APPROVAL))
+    assert "waiting for approval" in result.reply
+
+
+def test_a_reply_is_drafted_even_without_records(db: sqlite3.Connection) -> None:
+    client = FakeClient(wants("get_charges"))
+    result = run_agent(client, "a-model", failing(ReadTools(db, 1), 4))
+    assert result.outcome == Outcome.ESCALATED
+    assert HANDOVER in result.reply

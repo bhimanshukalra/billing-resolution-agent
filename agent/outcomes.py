@@ -1,7 +1,7 @@
 """How a run can end, and the check on what the model says when it ends one."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 
@@ -28,6 +28,7 @@ class RunResult:
     reason: str
     charge_id: int | None = None  # these two only with NEEDS_APPROVAL
     amount_cents: int | None = None
+    reply: str = field(default="", compare=False)  # the draft for the customer
 
 
 FINISH_TOOL = {

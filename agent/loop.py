@@ -3,12 +3,14 @@
 import json
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from time import monotonic
 
 from groq import APIError, BadRequestError, Groq
 
 from agent.outcomes import FINISH_TOOL, Outcome, RunResult, read_finish
 from agent.pick_tool import MAX_RETRIES, TIMEOUT_S, TOOLS
+from agent.reply import HANDOVER, draft_reply
 from shop.db import connect, create_tables
 from shop.seed import seed
 from shop.tools import ReadTools
@@ -58,9 +60,19 @@ def run_tool[T](tool: Callable[[], T]) -> T:
 def run_agent(client: Groq, model: str, tools: ReadTools) -> RunResult:
     """Investigate one ticket. Every run returns a result with a named outcome."""
     try:
-        return investigate(client, model, tools)
+        result = investigate(client, model, tools)
     except ToolFailed as error:
-        return RunResult(Outcome.ESCALATED, str(error))
+        result = RunResult(Outcome.ESCALATED, str(error))
+    return replace(result, reply=write_reply(result, tools))
+
+
+def write_reply(result: RunResult, tools: ReadTools) -> str:
+    try:
+        customer = run_tool(tools.get_customer)
+        charges = run_tool(tools.get_charges)
+    except ToolFailed:
+        return HANDOVER  # without records there is nothing else safe to say
+    return draft_reply(result, customer, charges)
 
 
 def investigate(client: Groq, model: str, tools: ReadTools) -> RunResult:
@@ -163,6 +175,7 @@ def main() -> None:
         if result.charge_id is not None:
             print(f"charge {result.charge_id}, {result.amount_cents} cents")
         print(result.reason)
+        print(f"\nDraft reply:\n{result.reply}\n")
 
 
 if __name__ == "__main__":
