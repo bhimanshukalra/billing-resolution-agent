@@ -2,6 +2,8 @@
 
 import json
 import os
+from collections.abc import Callable
+from time import monotonic
 
 from groq import APIError, BadRequestError, Groq
 
@@ -12,6 +14,10 @@ from shop.seed import seed
 from shop.tools import ReadTools
 
 MAX_STEPS = 6  # model calls in one run, so a confused model cannot loop forever
+# Cost limit for one run. No new call starts once this many tokens are used.
+MAX_TOKENS = 20_000
+MAX_TOKENS_PER_REPLY = 2_000
+MAX_SECONDS = 60  # no new call starts once a run has taken this long
 TEMPERATURE = 0  # less variation between runs; it does not make answers correct
 
 SYSTEM_PROMPT = """\
@@ -34,8 +40,30 @@ def is_bad_reply(error: BadRequestError) -> bool:
     return "failed_generation" in body.get("error", {})
 
 
+class ToolFailed(Exception):
+    """A tool failed twice, so the run cannot trust what it knows."""
+
+
+def run_tool[T](tool: Callable[[], T]) -> T:
+    """Run a read tool, trying a second time if it fails. Reading is safe to repeat."""
+    try:
+        return tool()
+    except Exception:  # noqa: BLE001, any failure gets one more try
+        try:
+            return tool()
+        except Exception as error:
+            raise ToolFailed(f"a tool failed twice: {error}") from error
+
+
 def run_agent(client: Groq, model: str, tools: ReadTools) -> RunResult:
     """Investigate one ticket. Every run returns a result with a named outcome."""
+    try:
+        return investigate(client, model, tools)
+    except ToolFailed as error:
+        return RunResult(Outcome.ESCALATED, str(error))
+
+
+def investigate(client: Groq, model: str, tools: ReadTools) -> RunResult:
     # Only the functions listed here can ever run.
     runnable = {
         "get_customer": tools.get_customer,
@@ -44,10 +72,17 @@ def run_agent(client: Groq, model: str, tools: ReadTools) -> RunResult:
     # The model remembers nothing between calls, so each call sends it all.
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": tools.get_ticket()["body"]},
+        {"role": "user", "content": run_tool(tools.get_ticket)["body"]},
     ]
+    started = monotonic()
+    tokens_used = 0
 
     for _ in range(MAX_STEPS):
+        seconds_left = MAX_SECONDS - (monotonic() - started)
+        if seconds_left <= 0:
+            return RunResult(Outcome.FAILED, f"time limit of {MAX_SECONDS}s reached")
+        if tokens_used >= MAX_TOKENS:
+            return RunResult(Outcome.FAILED, f"token limit of {MAX_TOKENS} reached")
         try:
             response = client.chat.completions.create(
                 model=model,
@@ -55,6 +90,8 @@ def run_agent(client: Groq, model: str, tools: ReadTools) -> RunResult:
                 tools=[*TOOLS, FINISH_TOOL],
                 tool_choice="required",
                 temperature=TEMPERATURE,
+                max_completion_tokens=MAX_TOKENS_PER_REPLY,
+                timeout=min(TIMEOUT_S, seconds_left),
             )
         except BadRequestError as error:
             if not is_bad_reply(error):
@@ -63,6 +100,7 @@ def run_agent(client: Groq, model: str, tools: ReadTools) -> RunResult:
         except APIError as error:
             return RunResult(Outcome.FAILED, f"model call failed: {error}")
         else:
+            tokens_used += response.usage.total_tokens
             reply = response.choices[0].message
         if reply is None or not reply.tool_calls:
             # Ask again. This uses up one of the steps.
@@ -93,12 +131,13 @@ def run_agent(client: Groq, model: str, tools: ReadTools) -> RunResult:
                 try:
                     if len(reply.tool_calls) > 1:
                         raise ValueError("call finish on its own")
-                    return read_finish(call.function.arguments, tools.get_charges())
+                    charges = run_tool(tools.get_charges)
+                    return read_finish(call.function.arguments, charges)
                 except ValueError as error:
                     result = {"error": str(error)}
             elif name in runnable:
                 # They take no arguments, so whatever the model sent is ignored.
-                result = runnable[name]()
+                result = run_tool(runnable[name])
             else:
                 result = {"error": "no such tool"}
             messages.append(

@@ -8,7 +8,13 @@ import httpx
 import pytest
 from groq import APIConnectionError, BadRequestError
 
-from agent.loop import CALL_A_TOOL, MAX_STEPS, run_agent
+from agent.loop import (
+    CALL_A_TOOL,
+    MAX_SECONDS,
+    MAX_STEPS,
+    MAX_TOKENS,
+    run_agent,
+)
 from agent.outcomes import Outcome, RunResult
 from shop.db import connect, create_tables
 from shop.seed import seed
@@ -54,14 +60,20 @@ class FakeClient:
     def __init__(self, *replies: SimpleNamespace) -> None:
         self.replies = list(replies)
         self.requests: list[list[dict]] = []
+        self.options: list[dict] = []
+        self.tokens_per_call = 100
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
 
-    def create(self, *, messages: list[dict], **_: object) -> SimpleNamespace:
+    def create(self, *, messages: list[dict], **options: object) -> SimpleNamespace:
         self.requests.append(copy.deepcopy(messages))
+        self.options.append(options)
         message = self.replies.pop(0)
         if isinstance(message, Exception):
             raise message
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message)],
+            usage=SimpleNamespace(total_tokens=self.tokens_per_call),
+        )
 
 
 def run(
@@ -235,3 +247,90 @@ def test_api_error_ends_the_run_as_failed(db: sqlite3.Connection) -> None:
     client.chat.completions.create = fail
     result = run_agent(client, "a-model", ReadTools(db, 1))
     assert result.outcome == Outcome.FAILED
+
+
+def test_token_limit_stops_the_run(db: sqlite3.Connection) -> None:
+    client = FakeClient(*[wants("get_charges")] * MAX_STEPS)
+    client.tokens_per_call = MAX_TOKENS // 2
+    result = run_agent(client, "a-model", ReadTools(db, 1))
+    assert result.outcome == Outcome.FAILED
+    assert "token" in result.reason
+    assert len(client.requests) == 2
+
+
+def test_an_answer_that_uses_up_the_tokens_still_counts(
+    db: sqlite3.Connection,
+) -> None:
+    client = FakeClient(finishes(**REFUSAL))
+    client.tokens_per_call = MAX_TOKENS * 2
+    result = run_agent(client, "a-model", ReadTools(db, 1))
+    assert result.outcome == Outcome.REFUSED
+
+
+def test_time_limit_stops_the_run(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seconds = iter([0, 1, MAX_SECONDS + 1])  # start, first call, second call
+    monkeypatch.setattr("agent.loop.monotonic", lambda: next(seconds))
+    result, client = run(db, wants("get_charges"), finishes(**REFUSAL))
+    assert result.outcome == Outcome.FAILED
+    assert "time" in result.reason
+    assert len(client.requests) == 1
+
+
+def test_a_call_may_not_wait_past_the_time_limit(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seconds = iter([0, MAX_SECONDS - 5])
+    monkeypatch.setattr("agent.loop.monotonic", lambda: next(seconds))
+    _, client = run(db, finishes(**REFUSAL))
+    assert client.options[0]["timeout"] == 5
+
+
+def failing(tools: ReadTools, times: int) -> ReadTools:
+    """Make get_charges fail this many times before it works."""
+    real = tools.get_charges
+    failures = [sqlite3.OperationalError("database is locked")] * times
+
+    def get_charges() -> list[dict]:
+        if failures:
+            raise failures.pop()
+        return real()
+
+    tools.get_charges = get_charges
+    return tools
+
+
+def test_a_tool_that_fails_once_is_tried_again(db: sqlite3.Connection) -> None:
+    client = FakeClient(wants("get_charges"), finishes(**REFUSAL))
+    result = run_agent(client, "a-model", failing(ReadTools(db, 1), 1))
+    assert result.outcome == Outcome.REFUSED
+    assert len(json.loads(client.requests[1][-1]["content"])) == 2
+
+
+@pytest.mark.parametrize("first_reply", [wants("get_charges"), finishes(**APPROVAL)])
+def test_a_tool_that_keeps_failing_hands_over_to_a_person(
+    db: sqlite3.Connection, first_reply: SimpleNamespace
+) -> None:
+    client = FakeClient(first_reply, finishes(**REFUSAL))
+    result = run_agent(client, "a-model", failing(ReadTools(db, 1), 2))
+    assert result.outcome == Outcome.ESCALATED
+    assert len(client.requests) == 1  # the model never decides without records
+
+
+def test_a_ticket_that_cannot_be_read_hands_over_to_a_person(
+    db: sqlite3.Connection,
+) -> None:
+    tools = ReadTools(db, 1)
+    db.execute("ALTER TABLE tickets RENAME TO gone")
+    result = run_agent(FakeClient(), "a-model", tools)
+    assert result.outcome == Outcome.ESCALATED
+
+
+@pytest.mark.parametrize("arguments", ["{oops", "", '{"customer_id": 2}'])
+def test_arguments_sent_to_a_read_tool_are_ignored(
+    db: sqlite3.Connection, arguments: str
+) -> None:
+    _, client = run(db, reply(("get_charges", arguments)), finishes(**REFUSAL))
+    charges = json.loads(client.requests[1][-1]["content"])
+    assert [c["charge_id"] for c in charges] == [1001, 1002]
