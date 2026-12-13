@@ -1,0 +1,58 @@
+import sqlite3
+
+
+class ReadTools:
+    """The records one run may read: those of the customer who raised its ticket.
+
+    The code that starts the run picks the ticket. No tool takes an id, so the
+    model has no way to ask for another customer's records.
+
+    The agent loop must run only the three get_ methods, never whatever name the
+    model sends.
+    """
+
+    def __init__(self, conn: sqlite3.Connection, ticket_id: int) -> None:
+        row = conn.execute(
+            "SELECT customer_id FROM tickets WHERE id = ?", (ticket_id,)
+        ).fetchone()
+        if row is None:
+            raise LookupError(f"no ticket {ticket_id}")
+        self._conn = conn
+        self._ticket_id = ticket_id
+        self._customer_id = row["customer_id"]
+
+    def get_ticket(self) -> dict:
+        row = self._conn.execute(
+            "SELECT id, body, created_at FROM tickets WHERE id = ?",
+            (self._ticket_id,),
+        ).fetchone()
+        return dict(row)
+
+    def get_customer(self) -> dict:
+        row = self._conn.execute(
+            "SELECT id, name, email FROM customers WHERE id = ?",
+            (self._customer_id,),
+        ).fetchone()
+        return dict(row)
+
+    def get_charges(self) -> list[dict]:
+        """Each charge with its order, and how much of it is already refunded."""
+        rows = self._conn.execute(
+            """
+            SELECT charges.id AS charge_id,
+                   charges.amount_cents,
+                   charges.created_at AS charged_at,
+                   COALESCE(SUM(refunds.amount_cents), 0) AS refunded_cents,
+                   orders.id AS order_id,
+                   orders.total_cents AS order_total_cents,
+                   orders.created_at AS ordered_at
+            FROM charges
+            JOIN orders ON orders.id = charges.order_id
+            LEFT JOIN refunds ON refunds.charge_id = charges.id
+            WHERE orders.customer_id = ?
+            GROUP BY charges.id
+            ORDER BY charges.id
+            """,
+            (self._customer_id,),
+        )
+        return [dict(row) for row in rows]
