@@ -1,0 +1,95 @@
+# FAQ
+
+Answer each question before opening it.
+
+## Boundaries
+
+<details>
+<summary>What can the agent do without approval?</summary>
+
+Read the ticket customer's records and the refund policy, ask a question, refuse a refund, hand the case to a person, draft a reply and request approval. Every refund needs approval. See [agent-boundaries.md](agent-boundaries.md).
+
+</details>
+
+## Database
+
+<details>
+<summary>Why is money stored as whole cents?</summary>
+
+Integers have no rounding errors.
+
+</details>
+
+<details>
+<summary>What does STRICT do?</summary>
+
+It makes SQLite reject a value of the wrong type, such as `10.5` in an integer column. Safe conversions such as `'100'` to `100` still happen.
+
+</details>
+
+<details>
+<summary>Why are orders and charges separate tables?</summary>
+
+An order is what was bought; a charge is money taken. Two charges on one order points to a duplicate. Two similar charges on two orders points to two purchases.
+
+</details>
+
+<details>
+<summary>Why is a ticket not linked to an order?</summary>
+
+Working out which order the complaint is about is the agent's job.
+
+</details>
+
+## Read tools
+
+<details>
+<summary>Why does no read tool take an id?</summary>
+
+The model picks tool arguments. Code picks the ticket instead, and every query is limited to that ticket's customer, so ticket text cannot send the agent to another customer's records.
+
+</details>
+
+<details>
+<summary>Why is ReadTools a class?</summary>
+
+It binds the ticket and customer once, so the model supplies nothing. A function would be equally safe if the agent loop always filled in the arguments itself.
+
+</details>
+
+## Refunds
+
+<details>
+<summary>What is an idempotency key for?</summary>
+
+It identifies one intended refund, so that a retry does not pay twice.
+
+</details>
+
+<details>
+<summary>What happens when a key arrives again?</summary>
+
+With the same charge and amount, the first refund is returned and nothing moves. With a different charge or amount, the call is refused.
+
+</details>
+
+<details>
+<summary>Why does refund_charge take the write lock before reading?</summary>
+
+Otherwise two calls can both see the full amount remaining, both pass the check and both insert. `BEGIN IMMEDIATE` makes the second wait for the first.
+
+</details>
+
+<details>
+<summary>How can several partial refunds not exceed the charge?</summary>
+
+Earlier refunds on the charge are added up, and a new one must fit in what remains.
+
+</details>
+
+<details>
+<summary>What does refund_charge not protect against yet?</summary>
+
+It does not check approvals yet, so the agent must not have it until then. It also allows both charges of a duplicate to be refunded.
+
+</details>
