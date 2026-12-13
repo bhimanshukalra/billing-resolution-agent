@@ -1,0 +1,52 @@
+import sqlite3
+from collections.abc import Iterator
+
+import pytest
+
+from shop.db import connect, create_tables
+
+
+@pytest.fixture
+def db() -> Iterator[sqlite3.Connection]:
+    conn = connect(":memory:")
+    create_tables(conn)
+    conn.execute("INSERT INTO customers VALUES (1, 'Asha Rao', 'asha@example.com')")
+    conn.execute("INSERT INTO orders VALUES (1, 1, 2500, '2026-01-05T10:00:00Z')")
+    conn.execute("INSERT INTO charges VALUES (1, 1, 2500, '2026-01-05T10:00:01Z')")
+    yield conn
+    conn.close()
+
+
+def add_refund(
+    db: sqlite3.Connection, charge_id: int, amount_cents: object, key: str
+) -> None:
+    db.execute(
+        "INSERT INTO refunds (charge_id, amount_cents, idempotency_key, created_at)"
+        " VALUES (?, ?, ?, '2026-01-06T09:00:00Z')",
+        (charge_id, amount_cents, key),
+    )
+
+
+def test_has_the_five_tables(db: sqlite3.Connection) -> None:
+    rows = db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    names = {row["name"] for row in rows}
+    assert names == {"customers", "orders", "charges", "tickets", "refunds"}
+
+
+def test_idempotency_key_is_unique(db: sqlite3.Connection) -> None:
+    add_refund(db, 1, 1000, "key-1")
+    with pytest.raises(sqlite3.IntegrityError):
+        add_refund(db, 1, 1000, "key-1")
+
+
+@pytest.mark.parametrize("amount_cents", [0, -100, 10.5, None])
+def test_refund_amount_must_be_positive_whole_cents(
+    db: sqlite3.Connection, amount_cents: object
+) -> None:
+    with pytest.raises(sqlite3.IntegrityError):
+        add_refund(db, 1, amount_cents, "key-1")
+
+
+def test_refund_needs_an_existing_charge(db: sqlite3.Connection) -> None:
+    with pytest.raises(sqlite3.IntegrityError):
+        add_refund(db, 99, 1000, "key-1")
