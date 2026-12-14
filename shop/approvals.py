@@ -63,3 +63,44 @@ def create_approval(
             ),
         ).fetchone()
     return dict(row)
+
+
+def decide(
+    conn: sqlite3.Connection,
+    approval_id: int,
+    approve: bool,
+    now: datetime | None = None,
+) -> dict:
+    """Record a person's yes or no. A decision is final, and moves no money."""
+    moment = timestamp(now or datetime.now(UTC))
+    with conn:
+        # The conditions are part of the update, so two decisions made at the
+        # same time cannot both succeed.
+        row = conn.execute(
+            "UPDATE approvals SET status = ?, decided_at = ?"
+            " WHERE id = ? AND status = 'pending' AND expires_at > ? RETURNING *",
+            ("approved" if approve else "rejected", moment, approval_id, moment),
+        ).fetchone()
+    if row is not None:
+        return dict(row)
+
+    row = conn.execute(
+        "SELECT status FROM approvals WHERE id = ?", (approval_id,)
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"no approval {approval_id}")
+    if row["status"] != "pending":
+        raise ValueError(f"approval {approval_id} was already {row['status']}")
+    raise ValueError(f"approval {approval_id} has expired")
+
+
+def pending_approvals(
+    conn: sqlite3.Connection, now: datetime | None = None
+) -> list[dict]:
+    """The requests a person can still decide."""
+    rows = conn.execute(
+        "SELECT * FROM approvals WHERE status = 'pending' AND expires_at > ?"
+        " ORDER BY id",
+        (timestamp(now or datetime.now(UTC)),),
+    )
+    return [dict(row) for row in rows]

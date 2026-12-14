@@ -50,5 +50,6 @@ CREATE TABLE approvals (
     status       TEXT NOT NULL DEFAULT 'pending'
                  CHECK (status IN ('pending', 'approved', 'rejected')),
     created_at   TEXT NOT NULL,
-    expires_at   TEXT NOT NULL CHECK (expires_at > created_at)
+    expires_at   TEXT NOT NULL CHECK (expires_at > created_at),
+    decided_at   TEXT  -- when a person approved or rejected it
 ) STRICT;

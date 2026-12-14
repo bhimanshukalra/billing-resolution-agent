@@ -1,10 +1,10 @@
 import sqlite3
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from shop.approvals import create_approval
+from shop.approvals import create_approval, decide, pending_approvals
 from shop.db import connect, create_tables
 from shop.seed import seed
 
@@ -36,6 +36,7 @@ def test_records_what_is_to_be_approved(db: sqlite3.Connection) -> None:
         "status": "pending",
         "created_at": "2026-11-03T09:00:00Z",
         "expires_at": "2026-11-04T09:00:00Z",
+        "decided_at": None,
     }
 
 
@@ -83,3 +84,60 @@ def test_one_approval_per_run(db: sqlite3.Connection) -> None:
     with pytest.raises(sqlite3.IntegrityError):
         create_approval(db, "run-1", 1, 1001, 4999)
     assert count(db) == 1
+
+
+LATER = NOW + timedelta(hours=1)
+TOO_LATE = NOW + timedelta(hours=24)
+
+
+@pytest.fixture
+def pending(db: sqlite3.Connection) -> int:
+    return create_approval(db, "run-1", 1, 1002, 4999, now=NOW)["id"]
+
+
+@pytest.mark.parametrize(
+    ("approve", "status"), [(True, "approved"), (False, "rejected")]
+)
+def test_a_person_decides(
+    db: sqlite3.Connection, pending: int, approve: bool, status: str
+) -> None:
+    decided = decide(db, pending, approve, now=LATER)
+    assert (decided["status"], decided["decided_at"]) == (
+        status,
+        "2026-11-03T10:00:00Z",
+    )
+    assert db.execute("SELECT COUNT(*) FROM refunds").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("second", [True, False])
+def test_a_decision_cannot_be_changed(
+    db: sqlite3.Connection, pending: int, first: bool, second: bool
+) -> None:
+    decide(db, pending, first, now=LATER)
+    with pytest.raises(ValueError, match="already"):
+        decide(db, pending, second, now=LATER)
+    status = db.execute("SELECT status FROM approvals").fetchone()[0]
+    assert status == ("approved" if first else "rejected")
+
+
+def test_an_expired_request_cannot_be_decided(
+    db: sqlite3.Connection, pending: int
+) -> None:
+    with pytest.raises(ValueError, match="expired"):
+        decide(db, pending, True, now=TOO_LATE)
+    assert db.execute("SELECT status FROM approvals").fetchone()[0] == "pending"
+
+
+def test_an_unknown_request_cannot_be_decided(db: sqlite3.Connection) -> None:
+    with pytest.raises(ValueError, match="no approval"):
+        decide(db, 99, True)
+
+
+def test_lists_only_what_can_still_be_decided(
+    db: sqlite3.Connection, pending: int
+) -> None:
+    assert [a["id"] for a in pending_approvals(db, now=LATER)] == [pending]
+    assert pending_approvals(db, now=TOO_LATE) == []
+    decide(db, pending, False, now=LATER)
+    assert pending_approvals(db, now=LATER) == []

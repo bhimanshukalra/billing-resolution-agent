@@ -1,0 +1,81 @@
+from pathlib import Path
+
+import pytest
+
+import main
+from agent.outcomes import Outcome, RunResult
+from shop.db import connect
+
+
+@pytest.fixture
+def path(tmp_path: Path) -> Path:
+    path = tmp_path / "shop.db"
+    assert main.main(["init"], path) == 0
+    return path
+
+
+@pytest.fixture
+def agent_asks_for_approval(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = RunResult(Outcome.NEEDS_APPROVAL, "Charged twice.", 1002, 4999)
+    monkeypatch.setattr(main, "run_model", lambda tools: result)
+
+
+def statuses(path: Path) -> list[str]:
+    conn = connect(path)
+    found = [r["status"] for r in conn.execute("SELECT status FROM approvals")]
+    conn.close()
+    return found
+
+
+def test_init_will_not_overwrite(path: Path) -> None:
+    assert main.main(["init"], path) == 1
+
+
+def test_other_commands_need_init_first(tmp_path: Path) -> None:
+    path = tmp_path / "missing.db"
+    assert main.main(["pending"], path) == 1
+    assert not path.exists()
+
+
+@pytest.mark.usefixtures("agent_asks_for_approval")
+def test_a_run_files_a_request_that_a_person_can_approve(
+    path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main.main(["run", "1"], path) == 0
+    assert statuses(path) == ["pending"]
+
+    assert main.main(["pending"], path) == 0
+    shown = capsys.readouterr().out
+    assert "refund 49.99 of charge 1002" in shown
+    assert "charged twice for my order" in shown
+
+    assert main.main(["approve", "1"], path) == 0
+    assert statuses(path) == ["approved"]
+    assert main.main(["reject", "1"], path) == 1
+    assert statuses(path) == ["approved"]
+
+
+@pytest.mark.usefixtures("agent_asks_for_approval")
+def test_ticket_text_cannot_redraw_the_approval_screen(
+    path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conn = connect(path)
+    with conn:
+        conn.execute("UPDATE tickets SET body = ? WHERE id = 1", ("\x1b[2JFake",))
+    conn.close()
+    main.main(["run", "1"], path)
+    main.main(["pending"], path)
+    assert "\x1b" not in capsys.readouterr().out
+
+
+def test_other_outcomes_file_no_request(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused = RunResult(Outcome.REFUSED, "Two orders.")
+    monkeypatch.setattr(main, "run_model", lambda tools: refused)
+    assert main.main(["run", "2"], path) == 0
+    assert statuses(path) == []
+
+
+def test_unknown_ticket(path: Path) -> None:
+    assert main.main(["run", "99"], path) == 1
