@@ -1,4 +1,7 @@
 import sqlite3
+from pathlib import Path
+
+POLICY = Path(__file__).with_name("policy.md")
 
 
 class ReadTools:
@@ -7,7 +10,7 @@ class ReadTools:
     The code that starts the run picks the ticket. No tool takes an id, so the
     model has no way to ask for another customer's records.
 
-    The agent loop must run only the three get_ methods, never whatever name the
+    The agent loop must run only the get_ methods, never whatever name the
     model sends.
     """
 
@@ -27,6 +30,10 @@ class ReadTools:
             (self._ticket_id,),
         ).fetchone()
         return dict(row)
+
+    def get_policy(self) -> dict:
+        """The shop's refund rules. The same for every customer."""
+        return {"policy": POLICY.read_text(encoding="utf-8")}
 
     def get_customer(self) -> dict:
         row = self._conn.execute(

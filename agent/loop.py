@@ -27,6 +27,7 @@ TEMPERATURE = 0  # less variation between runs; it does not make answers correct
 SYSTEM_PROMPT = """\
 You investigate billing complaints for an online shop.
 Use the tools to read the records before you decide anything.
+Read the refund policy and follow it.
 A duplicate charge means the same order was charged more than once.
 When you have enough, call finish.
 State only what the records show. Do not offer or promise anything, such as a \
@@ -98,6 +99,7 @@ def investigate(
     runnable = {
         "get_customer": tools.get_customer,
         "get_charges": tools.get_charges,
+        "get_policy": tools.get_policy,
     }
     # The model remembers nothing between calls, so each call sends it all.
     if not state.messages:  # a new run, or one stopped before its first save

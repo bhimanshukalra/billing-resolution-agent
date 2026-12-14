@@ -70,3 +70,19 @@ def test_unknown_ticket_is_refused(db: sqlite3.Connection) -> None:
 def test_results_can_be_sent_to_the_model_as_json(db: sqlite3.Connection) -> None:
     tools = ReadTools(db, ticket_id=1)
     json.dumps([tools.get_ticket(), tools.get_customer(), tools.get_charges()])
+
+
+def test_get_policy_returns_the_refund_policy(db: sqlite3.Connection) -> None:
+    policy = ReadTools(db, ticket_id=1).get_policy()["policy"]
+    for heading in ("Charged twice", "Cancelled but charged", "Never arrived"):
+        assert f"## {heading}" in policy
+    assert "10.00" in policy  # the fee that makes a refund partial
+
+
+def test_the_policy_names_nobody_and_no_order(db: sqlite3.Connection) -> None:
+    """It gives rules. It must not give away the answer to a seeded ticket."""
+    policy = ReadTools(db, ticket_id=1).get_policy()["policy"]
+    for (name,) in db.execute("SELECT name FROM customers"):
+        assert name.split()[0] not in policy
+    for (number,) in db.execute("SELECT id FROM orders UNION SELECT id FROM charges"):
+        assert str(number) not in policy

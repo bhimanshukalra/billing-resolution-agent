@@ -349,3 +349,10 @@ def test_a_reply_is_drafted_even_without_records(db: sqlite3.Connection) -> None
     result = run_agent(client, "a-model", failing(ReadTools(db, 1), 4))
     assert result.outcome == Outcome.ESCALATED
     assert HANDOVER in result.reply
+
+
+def test_the_model_can_read_the_policy(db: sqlite3.Connection) -> None:
+    _, client = run(db, wants("get_policy"), finishes(**REFUSAL))
+    reply = client.requests[1][-1]
+    assert reply["role"] == "tool"
+    assert "Cancelled but charged" in json.loads(reply["content"])["policy"]
