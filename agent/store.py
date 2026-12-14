@@ -84,3 +84,15 @@ def mark_refunded(conn: sqlite3.Connection, run_id: str, reply: str) -> None:
             " WHERE id = ? AND status = 'needs_approval'",
             (reply, now(), run_id),
         )
+
+
+def close_unpaid(
+    conn: sqlite3.Connection, run_id: str, reason: str, reply: str
+) -> None:
+    """Hand over a run whose refund will not be paid. A paid run is left alone."""
+    with conn:
+        conn.execute(
+            "UPDATE runs SET status = 'escalated', reason = ?, reply = ?,"
+            " updated_at = ? WHERE id = ? AND status = 'needs_approval'",
+            (reason, reply, now(), run_id),
+        )

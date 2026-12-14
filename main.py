@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from groq import Groq
@@ -23,6 +24,7 @@ from agent.pick_tool import MAX_RETRIES, TIMEOUT_S
 from agent.reply import draft_reply, money
 from agent.state import State
 from agent.store import (
+    close_unpaid,
     finish_run,
     load_run,
     mark_refunded,
@@ -34,6 +36,7 @@ from shop.approvals import (
     decide,
     find_approval,
     pending_approvals,
+    timestamp,
 )
 from shop.db import connect, create_tables
 from shop.refunds import RefundRefused, RefundRequest, refund_charge
@@ -103,12 +106,27 @@ def resume(conn, run_id: str) -> None:
     if saved["status"] != Outcome.NEEDS_APPROVAL:
         return
     approval = file_approval(conn, saved)
-    if approval["status"] == "pending":
-        print(f"\nWaiting for approval {approval['id']}.")
-    elif approval["status"] == "approved":
+    if approval["status"] == "approved":
         pay(conn, approval)  # it stopped between the approval and the payment
+    elif approval["status"] == "rejected":
+        hand_over(conn, approval, f"Approval {approval['id']} was rejected.")
+    elif approval["expires_at"] <= timestamp(datetime.now(UTC)):
+        hand_over(conn, approval, f"Approval {approval['id']} expired undecided.")
     else:
-        print(f"\nApproval {approval['id']} was rejected.")
+        print(f"\nWaiting for approval {approval['id']}.")
+
+
+def hand_over(conn, approval: dict, why: str) -> None:
+    """Close a run whose refund will not be paid, so a person can take it on.
+
+    Its draft reply still said the refund was waiting, so it is replaced.
+    """
+    tools = ReadTools(conn, approval["ticket_id"])
+    result = RunResult(Outcome.ESCALATED, why)
+    reply = draft_reply(result, tools.get_customer(), tools.get_charges())
+    close_unpaid(conn, approval["run_id"], why, reply)
+    print(f"Handed over to a person. {why}")
+    print(f"\nDraft reply:\n{reply}")
 
 
 def pay(conn, approval: dict) -> None:
@@ -119,7 +137,11 @@ def pay(conn, approval: dict) -> None:
         approval["amount_cents"],
         f"approval-{approval['id']}",  # so a retry cannot pay twice
     )
-    refund_charge(conn, approval["ticket_id"], request)
+    try:
+        refund_charge(conn, approval["ticket_id"], request)
+    except RefundRefused as error:
+        hand_over(conn, approval, f"The approved refund was not paid: {error}.")
+        raise
     result = RunResult(Outcome.REFUNDED, "", request.charge_id, request.amount_cents)
     tools = ReadTools(conn, approval["ticket_id"])
     reply = draft_reply(result, tools.get_customer(), tools.get_charges())
@@ -215,6 +237,8 @@ def main(argv: list[str] | None = None, database: Path = DATABASE) -> int:
             print(f"Approval {decided['id']} {decided['status']}.")
             if decided["status"] == "approved":
                 pay(conn, decided)
+            else:
+                hand_over(conn, decided, f"Approval {decided['id']} was rejected.")
     except (LookupError, ValueError, RefundRefused) as error:
         print(error, file=sys.stderr)
         return 1

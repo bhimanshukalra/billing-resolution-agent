@@ -4,6 +4,7 @@ import pytest
 
 import main
 from agent.outcomes import Outcome, RunResult
+from agent.reply import HANDOVER
 from shop.db import connect
 
 
@@ -109,3 +110,54 @@ def test_the_run_is_saved_and_the_approval_points_to_it(path: Path) -> None:
     ).fetchone()
     conn.close()
     assert row["status"] == "needs_approval"
+
+
+def only_run(path: Path) -> dict:
+    conn = connect(path)
+    row = dict(conn.execute("SELECT * FROM runs").fetchone())
+    conn.close()
+    return row
+
+
+def change(path: Path, sql: str) -> None:
+    conn = connect(path)
+    with conn:
+        conn.execute(sql)
+    conn.close()
+
+
+def assert_handed_over(path: Path, why: str) -> None:
+    run = only_run(path)
+    assert run["status"] == "escalated"
+    assert why in run["reason"]
+    assert HANDOVER in run["reply"]
+    assert "waiting for approval" not in run["reply"]
+
+
+@pytest.mark.usefixtures("agent_asks_for_approval")
+def test_a_refused_payment_hands_the_run_to_a_person(path: Path) -> None:
+    main.main(["run", "1"], path)
+    change(path, "UPDATE orders SET total_cents = 9998 WHERE id = 101")
+    assert main.main(["approve", "1"], path) == 1
+    assert refunds(path) == []
+    assert_handed_over(path, "the order has changed")
+
+
+@pytest.mark.usefixtures("agent_asks_for_approval")
+def test_a_rejected_request_hands_the_run_to_a_person(path: Path) -> None:
+    main.main(["run", "1"], path)
+    assert main.main(["reject", "1"], path) == 0
+    assert_handed_over(path, "rejected")
+
+
+@pytest.mark.usefixtures("agent_asks_for_approval")
+def test_resuming_after_a_request_expired_hands_the_run_over(path: Path) -> None:
+    main.main(["run", "1"], path)
+    change(
+        path,
+        "UPDATE approvals SET created_at = '2000-01-01T00:00:00Z',"
+        " expires_at = '2000-01-02T00:00:00Z'",
+    )
+    assert main.main(["resume", only_run(path)["id"]], path) == 0
+    assert_handed_over(path, "expired")
+    assert refunds(path) == []
