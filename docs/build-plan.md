@@ -115,7 +115,7 @@ is clear where the agent wins and where it does not.
   only, preset complaints, per-visitor limits and a spending cap
 - [x] **7.3** README: problem, demo, results, diagram, design choices, limitations, quickstart
 - [ ] **7.4** 60-90 second recording, including a refused refund
-- [ ] **7.5** Update `docs/faq.md` so it has questions and answers from every phase
+- [x] **7.5** Update `docs/faq.md` so it has questions and answers from every phase
 
 **Done when:** someone else can run it from the README, and the page cannot move money without a
 valid approval.
