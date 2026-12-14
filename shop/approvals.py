@@ -4,6 +4,8 @@ import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
+from shop.rules import refund_due
+
 LIFETIME = timedelta(hours=24)
 
 
@@ -73,6 +75,9 @@ def create_approval(
             raise ValueError("no such charge for this ticket's customer")
         if amount_cents > charge["remaining"]:
             raise ValueError(f"only {charge['remaining']} cents remain on this charge")
+        due = refund_due(conn, ticket_id, charge_id)
+        if amount_cents > due:
+            raise ValueError(f"the refund policy allows at most {due} cents")
 
         now = now or datetime.now(UTC)
         row = conn.execute(

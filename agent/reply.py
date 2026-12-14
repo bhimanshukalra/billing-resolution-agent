@@ -8,6 +8,7 @@ from collections import Counter
 from datetime import datetime
 
 from agent.outcomes import Outcome, RunResult
+from shop.rules import RETURN_FEE_CENTS
 
 HANDOVER = "A colleague needs to look at your ticket before we can give you an answer."
 
@@ -34,6 +35,19 @@ def listing(charges: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def fee_note(result: RunResult, charges: list[dict]) -> str:
+    """Explain a refund that is short of the charge by the return fee."""
+    paid = next(
+        c["amount_cents"] for c in charges if c["charge_id"] == result.charge_id
+    )
+    if paid - result.amount_cents != RETURN_FEE_CENTS:
+        return ""
+    return (
+        f" That is what you paid less the {money(RETURN_FEE_CENTS)} return fee, "
+        "because the order was cancelled after it had shipped."
+    )
+
+
 def body(result: RunResult, charges: list[dict]) -> str:
     """What to say for this outcome, using only what the records show."""
     order_id = next(
@@ -46,10 +60,17 @@ def body(result: RunResult, charges: list[dict]) -> str:
             return (
                 f"{shown}\n\nA refund of {money(result.amount_cents)} for order "
                 f"{order_id} is waiting for approval. No money has been refunded yet."
+                f"{fee_note(result, charges)}"
             )
         case Outcome.REFUNDED if order_id is not None:
             return (
                 f"We have refunded {money(result.amount_cents)} for order {order_id}."
+                f"{fee_note(result, charges)}"
+            )
+        case Outcome.REFUSED if any(c["refunded_cents"] for c in charges):
+            return (
+                f"{shown}\n\nWe have already made the refund shown above, so we have "
+                "not made another one."
             )
         case Outcome.REFUSED:
             per_order = Counter(c["order_id"] for c in charges)

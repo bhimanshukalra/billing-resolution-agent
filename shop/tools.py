@@ -1,6 +1,8 @@
 import sqlite3
 from pathlib import Path
 
+from shop import rules
+
 POLICY = Path(__file__).with_name("policy.md")
 
 
@@ -54,6 +56,10 @@ class ReadTools:
 
     def _for_each_order(self, query: str) -> list[dict]:
         return [dict(row) for row in self._conn.execute(query, (self._customer_id,))]
+
+    def refund_due(self, charge_id: int) -> int:
+        """For checking what the model asks for. The model cannot run this."""
+        return rules.refund_due(self._conn, self._ticket_id, charge_id)
 
     def get_customer(self) -> dict:
         row = self._conn.execute(

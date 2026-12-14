@@ -60,6 +60,19 @@ def run_tool[T](tool: Callable[[], T]) -> T:
             raise ToolFailed(f"a tool failed twice: {error}") from error
 
 
+def check_amount(tools: ReadTools, result: RunResult) -> None:
+    """Raise ValueError unless the policy gives back exactly this amount.
+
+    The message leaves out the right figure, so the model cannot just copy it.
+    """
+    due = run_tool(lambda: tools.refund_due(result.charge_id))
+    if result.amount_cents != due:
+        raise ValueError(
+            "the refund policy does not allow that amount for this charge. Check "
+            "the policy and the records, or finish with a different outcome."
+        )
+
+
 Save = Callable[[State], None]
 
 
@@ -192,6 +205,8 @@ def investigate(
                             raise ValueError("call finish on its own")
                         charges = run_tool(tools.get_charges)
                         finished = read_finish(call.function.arguments, charges)
+                        if finished.outcome == Outcome.NEEDS_APPROVAL:
+                            check_amount(tools, finished)
                         traced["result"] = {"accepted": finished.outcome.value}
                         # The result is stored separately. Leaving the call out
                         # keeps the saved conversation one that can be sent to
