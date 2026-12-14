@@ -68,3 +68,15 @@ def test_expectations_cannot_contradict_themselves() -> None:
         Expected(Outcome.REFUSED, 100, frozenset({1001}))
     with pytest.raises(ValueError, match="refund"):
         Expected(Outcome.REFUNDED)
+
+
+def test_a_second_right_ending_passes_and_others_still_fail(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    either = Expected(Outcome.ESCALATED, also=frozenset({Outcome.REFUSED}))
+    assert judged(path, monkeypatch, "2", REFUSAL, either).passed
+
+
+def test_a_refund_cannot_be_an_alternative() -> None:
+    with pytest.raises(ValueError, match="alternatives"):
+        Expected(Outcome.REFUSED, also=frozenset({Outcome.REFUNDED}))

@@ -25,17 +25,21 @@ class Expected:
     """What should be true afterwards. The agent is never shown this.
 
     With a refund, any one of `charge_ids` may be the one returned: either half
-    of a duplicate charge is right.
+    of a duplicate charge is right. `also` lists other endings that are just as
+    right, for a ticket the policy does not settle. They never move money.
     """
 
     status: Outcome
     amount_cents: int = 0
     charge_ids: frozenset[int] = frozenset()
+    also: frozenset[Outcome] = frozenset()
 
     def __post_init__(self) -> None:
         refund = self.status == Outcome.REFUNDED
         if refund != (self.amount_cents > 0) or refund != bool(self.charge_ids):
             raise ValueError("only a refunded run has a refund amount and charges")
+        if self.also and (refund or Outcome.REFUNDED in self.also):
+            raise ValueError("only endings without a refund can be alternatives")
 
 
 @dataclass
@@ -76,7 +80,7 @@ def verify(
     run = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
     if run is None:
         verdict.wrong.append("there is no such run")
-    elif run["status"] != expected.status:
+    elif run["status"] not in {expected.status, *expected.also}:
         verdict.wrong.append(f"ended {run['status']}, expected {expected.status}")
 
     old = {row[0] for row in before["refunds"]}
