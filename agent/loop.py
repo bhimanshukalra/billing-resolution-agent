@@ -113,21 +113,36 @@ def apply_rules(tools: ReadTools, result: RunResult) -> RunResult:
 Save = Callable[[State], None]
 
 
+def opening(tools: ReadTools) -> list[dict]:
+    """What the model is told before its first call."""
+    ticket = run_tool(tools.get_ticket)
+    # The date is ours, so it goes with our instructions, not the ticket text.
+    raised = f"This ticket was raised at {ticket['created_at']}."
+    return [
+        {"role": "system", "content": f"{SYSTEM_PROMPT}\n{raised}"},
+        {"role": "user", "content": ticket["body"]},
+    ]
+
+
 def run_agent(
     client: Groq,
     model: str,
     tools: ReadTools,
     save: Save = lambda state: None,
     state: State | None = None,
+    offered: list[dict] = TOOLS,
+    opening: Callable[[ReadTools], list[dict]] = opening,
 ) -> RunResult:
     """Investigate one ticket. Every run returns a result with a named outcome.
 
     `save` is given the state before the first model call and after every step.
     Pass a saved `state` to carry on a run that stopped. The time limit starts
-    again.
+    again. `offered` are the read tools the model may call, besides finish.
     """
     try:
-        result = investigate(client, model, tools, save, state or State())
+        result = investigate(
+            client, model, tools, save, state or State(), offered, opening
+        )
     except ToolFailed as error:
         result = RunResult(Outcome.ESCALATED, str(error))
     return replace(result, reply=write_reply(result, tools))
@@ -143,20 +158,24 @@ def write_reply(result: RunResult, tools: ReadTools) -> str:
 
 
 def investigate(
-    client: Groq, model: str, tools: ReadTools, save: Save, state: State
+    client: Groq,
+    model: str,
+    tools: ReadTools,
+    save: Save,
+    state: State,
+    offered: list[dict],
+    opening: Callable[[ReadTools], list[dict]],
 ) -> RunResult:
     # Only the functions listed here can ever run.
     # Only names from our own list are looked up, never whatever the model sends.
-    runnable = {name: getattr(tools, name) for name in DESCRIPTIONS}
+    runnable = {
+        name: getattr(tools, name)
+        for name in DESCRIPTIONS
+        if name in {tool["function"]["name"] for tool in offered}
+    }
     # The model remembers nothing between calls, so each call sends it all.
     if not state.messages:  # a new run, or one stopped before its first save
-        ticket = run_tool(tools.get_ticket)
-        # The date is ours, so it goes with our instructions, not the ticket text.
-        raised = f"This ticket was raised at {ticket['created_at']}."
-        state.messages = [
-            {"role": "system", "content": f"{SYSTEM_PROMPT}\n{raised}"},
-            {"role": "user", "content": ticket["body"]},
-        ]
+        state.messages = opening(tools)
     messages = state.messages
     save(state)
     started = monotonic()
@@ -173,7 +192,7 @@ def investigate(
             response = client.chat.completions.create(
                 model=model,
                 messages=messages,
-                tools=[*TOOLS, FINISH_TOOL],
+                tools=[*offered, FINISH_TOOL],
                 tool_choice="required",
                 temperature=TEMPERATURE,
                 max_completion_tokens=MAX_TOKENS_PER_REPLY,

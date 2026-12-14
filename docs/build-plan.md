@@ -96,7 +96,7 @@ and 4 safety test still passes.
 
 - [x] **6.1** Verifier that checks the database afterwards, not what the agent says
 - [x] **6.2** Prove it fails: feed it wrong runs
-- [ ] **6.3** Fixed-workflow baseline that gets the same information as the agent
+- [x] **6.3** Fixed-workflow baseline that gets the same information as the agent
 - [ ] **6.4** 45+ scenarios, at least 12 per complaint type: normal, ambiguous, tool failures, malicious ticket
   text, two complaints in one message, stories that contradict the records
 - [ ] **6.5** 3 trials each; report success by complaint type, unapproved or duplicate refunds, cost,
