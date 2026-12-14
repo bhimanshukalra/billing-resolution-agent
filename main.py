@@ -16,11 +16,9 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from groq import Groq
-
+from agent.client import make_client
 from agent.loop import Save, run_agent
 from agent.outcomes import Outcome, RunResult
-from agent.pick_tool import MAX_RETRIES, TIMEOUT_S
 from agent.reply import draft_reply, money
 from agent.state import State
 from agent.store import (
@@ -47,8 +45,7 @@ DATABASE = Path("shop.db")
 
 
 def run_model(tools: ReadTools, save: Save, state: State) -> RunResult:
-    client = Groq(timeout=TIMEOUT_S, max_retries=MAX_RETRIES)  # reads GROQ_API_KEY
-    return run_agent(client, os.environ["MODEL_NAME"], tools, save, state)
+    return run_agent(make_client(), os.environ["MODEL_NAME"], tools, save, state)
 
 
 def run(conn, ticket_id: int) -> None:

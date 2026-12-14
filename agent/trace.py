@@ -2,7 +2,11 @@
 
 # Groq's list price in US dollars per million tokens (input, output), read on
 # 2026-12-14. Cached input is cheaper, so this is an upper bound.
-PRICES = {"openai/gpt-oss-120b": (0.33, 0.71)}
+PRICES = {
+    "openai/gpt-oss-120b": (0.33, 0.71),
+    "llama3.1:8b": (0.0, 0.0),  # these two run on this machine
+    "qwen3:8b": (0.0, 0.0),
+}
 
 
 def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float | None:
