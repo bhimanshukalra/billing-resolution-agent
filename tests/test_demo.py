@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 import main
 from agent.outcomes import Outcome, RunResult
 from agent.trace import new_entry
-from demo.app import create_app
+from demo.app import CALL_FAILED, MODEL_UNAVAILABLE, create_app
 from demo.limits import Limits
 from shop.db import connect
 
@@ -219,8 +219,32 @@ def test_a_model_without_a_price_is_not_run(
     assert agent.calls == 0
 
 
-def test_a_run_that_fails_is_shown(visitor, agent: FakeAgent) -> None:
-    agent.result = RunResult(Outcome.FAILED, "model call failed: org_abc123 busy")
+def test_a_failed_run_shows_no_provider_error(
+    visitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = "Error code: 429 - organization `org_abc123` see console.groq.com"
+
+    def failing(tools, save, state) -> RunResult:
+        for number, error in enumerate(["the reply had no tool call", raw], 1):
+            entry = new_entry(number, MODEL, 50)
+            entry["error"] = error
+            state.trace.append(entry)
+        state.steps = 2
+        save(state)
+        return RunResult(Outcome.FAILED, f"model call failed: {raw}")
+
+    monkeypatch.setattr(main, "run_model", failing)
     view = start(visitor).json()
+
     assert view["run"]["status"] == "failed" and view["approval"] is None
-    assert "org_abc123" not in str(view)
+    assert view["run"]["reason"] == MODEL_UNAVAILABLE
+    assert [e["error"] for e in view["trace"]] == [
+        "the reply had no tool call",
+        CALL_FAILED,
+    ]
+    assert "429" not in str(view) and "org_" not in str(view)
+
+
+def test_a_reason_the_code_wrote_is_left_alone(visitor, agent: FakeAgent) -> None:
+    agent.result = RunResult(Outcome.FAILED, "no result after 10 model calls")
+    assert start(visitor).json()["run"]["reason"] == "no result after 10 model calls"

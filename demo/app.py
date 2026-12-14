@@ -36,6 +36,9 @@ PAGE = ROOT / "web" / "dist"
 VISITOR = re.compile(r"[0-9a-f]{32}")
 # The token limit stops new calls, so the last one can go past it by this much.
 LAST_CALL_TOKENS = 8_000
+MODEL_UNAVAILABLE = "The model could not be reached. Please try again later."
+CALL_FAILED = "This call did not succeed."
+NO_TOOL_CALL = "the reply had no tool call"
 HEADERS = {
     "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
@@ -54,9 +57,19 @@ class Decision(BaseModel):
     approve: StrictBool
 
 
-def public(text: str | None) -> str | None:
-    """Model errors can name our account, which visitors have no use for."""
-    return None if text is None else re.sub(r"org_\w+", "org_(hidden)", text)
+def public_reason(reason: str | None) -> str | None:
+    """The provider's errors name our account and billing, so visitors get neither.
+
+    The database keeps the full text.
+    """
+    if reason and reason.startswith("model call failed"):
+        return MODEL_UNAVAILABLE
+    return reason
+
+
+def public_error(error: str | None) -> str | None:
+    """A trace step's error. Only the loop's own words are passed on."""
+    return error if error in (None, NO_TOOL_CALL) else CALL_FAILED
 
 
 def view(conn: sqlite3.Connection, run_id: str, message: str = "") -> dict:
@@ -66,14 +79,14 @@ def view(conn: sqlite3.Connection, run_id: str, message: str = "") -> dict:
     approval = find_approval(conn, run_id)
     trace = json.loads(run["trace"])
     for entry in trace:
-        entry["error"] = public(entry["error"])
+        entry["error"] = public_error(entry["error"])
     return {
         "message": message,
         "run": {
             key: run[key]
             for key in ("id", "ticket_id", "status", "reply", "steps", "tokens")
         }
-        | {"reason": public(run["reason"])},
+        | {"reason": public_reason(run["reason"])},
         "ticket": tools.get_ticket(),
         "customer": tools.get_customer(),
         "charges": tools.get_charges(),

@@ -126,7 +126,6 @@ About these numbers:
 - An expired request is only handed over when its run is next resumed.
 - The demo has no login: the visitor plays the approver, on their own copy of the shop.
 - Behind a proxy, the demo's per-address limit would need the real client address set up.
-- When a model call fails, the page shows the provider's error.
 
 ## Quickstart
 
