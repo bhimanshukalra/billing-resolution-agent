@@ -86,3 +86,37 @@ def test_the_policy_names_nobody_and_no_order(db: sqlite3.Connection) -> None:
         assert name.split()[0] not in policy
     for (number,) in db.execute("SELECT id FROM orders UNION SELECT id FROM charges"):
         assert str(number) not in policy
+
+
+def test_get_cancellation_covers_each_of_the_customers_orders(
+    db: sqlite3.Connection,
+) -> None:
+    assert ReadTools(db, ticket_id=3).get_cancellation() == [
+        {"order_id": 301, "cancelled_at": "2026-11-06T09:40:00Z"}
+    ]
+    # No record shows as null, so it cannot be mistaken for a failed lookup.
+    assert ReadTools(db, ticket_id=5).get_cancellation() == [
+        {"order_id": 501, "cancelled_at": None}
+    ]
+
+
+def test_get_delivery_returns_what_the_carrier_reports(
+    db: sqlite3.Connection,
+) -> None:
+    assert ReadTools(db, ticket_id=7).get_delivery() == [
+        {
+            "order_id": 701,
+            "status": "delivered",
+            "shipped_at": "2026-11-09T08:00:00Z",
+            "delivered_at": "2026-11-11T15:12:00Z",
+            "signed_by": "S. H.",
+        }
+    ]
+
+
+@pytest.mark.parametrize("tool", ["get_cancellation", "get_delivery"])
+def test_order_records_never_include_another_customers(
+    db: sqlite3.Connection, tool: str
+) -> None:
+    records = getattr(ReadTools(db, ticket_id=2), tool)()
+    assert [r["order_id"] for r in records] == [201, 202]

@@ -356,3 +356,22 @@ def test_the_model_can_read_the_policy(db: sqlite3.Connection) -> None:
     reply = client.requests[1][-1]
     assert reply["role"] == "tool"
     assert "Cancelled but charged" in json.loads(reply["content"])["policy"]
+
+
+@pytest.mark.parametrize("name", ["get_cancellation", "get_delivery"])
+def test_the_model_can_read_the_order_records(
+    db: sqlite3.Connection, name: str
+) -> None:
+    _, client = run(db, wants(name), finishes(**REFUSAL))
+    records = json.loads(client.requests[1][-1]["content"])
+    assert [r["order_id"] for r in records] == [101]
+
+
+def test_the_model_is_told_when_the_ticket_was_raised(
+    db: sqlite3.Connection,
+) -> None:
+    """The policy counts days up to the ticket, which the model cannot guess."""
+    _, client = run(db, finishes(**REFUSAL))
+    system, user = client.requests[0]
+    assert "2026-11-03T08:30:00Z" in system["content"]
+    assert user["content"] == ReadTools(db, 1).get_ticket()["body"]

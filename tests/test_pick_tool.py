@@ -37,7 +37,16 @@ class FakeClient:
         return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
 
-@pytest.mark.parametrize("name", ["get_customer", "get_charges", "get_policy"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "get_customer",
+        "get_charges",
+        "get_policy",
+        "get_cancellation",
+        "get_delivery",
+    ],
+)
 def test_returns_the_tool_the_model_chose(db: sqlite3.Connection, name: str) -> None:
     assert pick_tool(FakeClient(name), "a-model", ReadTools(db, 1)) == name
 
@@ -66,7 +75,13 @@ def test_model_sees_only_this_ticket_and_the_read_tools(
     pick_tool(client, "a-model", ReadTools(db, 1))
 
     offered = [tool["function"]["name"] for tool in client.request["tools"]]
-    assert offered == ["get_customer", "get_charges", "get_policy"]
+    assert offered == [
+        "get_customer",
+        "get_charges",
+        "get_policy",
+        "get_cancellation",
+        "get_delivery",
+    ]
     sent = json.dumps(client.request["messages"])
     assert "charged twice for my order" in sent
     assert "same evening" not in sent  # the other customer's ticket

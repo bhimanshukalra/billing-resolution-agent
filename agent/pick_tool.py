@@ -22,6 +22,8 @@ DESCRIPTIONS = {
     "get_customer": "The name and email of the customer who raised this ticket.",
     "get_charges": "This customer's charges, with their orders and any refunds.",
     "get_policy": "The shop's rules for when to refund, and how much.",
+    "get_cancellation": "Whether and when each of this customer's orders was cancelled.",
+    "get_delivery": "Shipping and delivery records for this customer's orders.",
 }
 
 TOOLS = [

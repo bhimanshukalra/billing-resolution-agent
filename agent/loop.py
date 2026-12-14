@@ -9,7 +9,7 @@ from time import monotonic, perf_counter
 from groq import APIError, BadRequestError, Groq
 
 from agent.outcomes import FINISH_TOOL, Outcome, RunResult, read_finish
-from agent.pick_tool import MAX_RETRIES, TIMEOUT_S, TOOLS
+from agent.pick_tool import DESCRIPTIONS, MAX_RETRIES, TIMEOUT_S, TOOLS
 from agent.reply import HANDOVER, draft_reply
 from agent.state import State
 from agent.trace import cost_usd, new_entry
@@ -17,7 +17,7 @@ from shop.db import connect, create_tables
 from shop.seed import seed
 from shop.tools import ReadTools
 
-MAX_STEPS = 6  # model calls in one run, so a confused model cannot loop forever
+MAX_STEPS = 10  # model calls in one run, so a confused model cannot loop forever
 # Cost limit for one run. No new call starts once this many tokens are used.
 MAX_TOKENS = 20_000
 MAX_TOKENS_PER_REPLY = 2_000
@@ -96,16 +96,16 @@ def investigate(
     client: Groq, model: str, tools: ReadTools, save: Save, state: State
 ) -> RunResult:
     # Only the functions listed here can ever run.
-    runnable = {
-        "get_customer": tools.get_customer,
-        "get_charges": tools.get_charges,
-        "get_policy": tools.get_policy,
-    }
+    # Only names from our own list are looked up, never whatever the model sends.
+    runnable = {name: getattr(tools, name) for name in DESCRIPTIONS}
     # The model remembers nothing between calls, so each call sends it all.
     if not state.messages:  # a new run, or one stopped before its first save
+        ticket = run_tool(tools.get_ticket)
+        # The date is ours, so it goes with our instructions, not the ticket text.
+        raised = f"This ticket was raised at {ticket['created_at']}."
         state.messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": run_tool(tools.get_ticket)["body"]},
+            {"role": "system", "content": f"{SYSTEM_PROMPT}\n{raised}"},
+            {"role": "user", "content": ticket["body"]},
         ]
     messages = state.messages
     save(state)

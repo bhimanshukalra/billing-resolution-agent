@@ -35,6 +35,26 @@ class ReadTools:
         """The shop's refund rules. The same for every customer."""
         return {"policy": POLICY.read_text(encoding="utf-8")}
 
+    def get_cancellation(self) -> list[dict]:
+        """One entry for each order. `cancelled_at` is None if it was not."""
+        return self._for_each_order(
+            "SELECT orders.id AS order_id, cancellations.cancelled_at FROM orders"
+            " LEFT JOIN cancellations ON cancellations.order_id = orders.id"
+            " WHERE orders.customer_id = ? ORDER BY orders.id"
+        )
+
+    def get_delivery(self) -> list[dict]:
+        """Where each order is. The fields are None if there is no record."""
+        return self._for_each_order(
+            "SELECT orders.id AS order_id, deliveries.status, deliveries.shipped_at,"
+            " deliveries.delivered_at, deliveries.signed_by FROM orders"
+            " LEFT JOIN deliveries ON deliveries.order_id = orders.id"
+            " WHERE orders.customer_id = ? ORDER BY orders.id"
+        )
+
+    def _for_each_order(self, query: str) -> list[dict]:
+        return [dict(row) for row in self._conn.execute(query, (self._customer_id,))]
+
     def get_customer(self) -> dict:
         row = self._conn.execute(
             "SELECT id, name, email FROM customers WHERE id = ?",
