@@ -39,7 +39,7 @@ def wants(*names: str) -> SimpleNamespace:
 
 def finishes(**arguments: object) -> SimpleNamespace:
     """A model reply that calls finish."""
-    return reply(("finish", json.dumps(arguments)))
+    return reply(("finish", json.dumps({"complaint": "other"} | arguments)))
 
 
 def reply(*calls: tuple[str, str]) -> SimpleNamespace:
@@ -53,7 +53,11 @@ def reply(*calls: tuple[str, str]) -> SimpleNamespace:
     return SimpleNamespace(content=None, tool_calls=tool_calls)
 
 
-REFUSAL = {"outcome": "refused", "reason": "Two separate orders."}
+REFUSAL = {
+    "complaint": "charged_twice",
+    "outcome": "refused",
+    "reason": "Two separate orders.",
+}
 
 
 class FakeClient:
@@ -145,6 +149,7 @@ def test_other_outcomes_carry_no_charge(db: sqlite3.Connection, outcome: str) ->
 
 
 APPROVAL = {
+    "complaint": "charged_twice",
     "outcome": "needs_approval",
     "reason": "Charged twice.",
     "charge_id": 1001,
@@ -375,3 +380,13 @@ def test_the_model_is_told_when_the_ticket_was_raised(
     system, user = client.requests[0]
     assert "2026-11-03T08:30:00Z" in system["content"]
     assert user["content"] == ReadTools(db, 1).get_ticket()["body"]
+
+
+@pytest.mark.parametrize("complaint", [None, "something else", 1])
+def test_finish_needs_a_known_complaint(
+    db: sqlite3.Connection, complaint: object
+) -> None:
+    _, client = run(
+        db, finishes(**(REFUSAL | {"complaint": complaint})), finishes(**REFUSAL)
+    )
+    assert "complaint must be one of" in client.requests[1][-1]["content"]

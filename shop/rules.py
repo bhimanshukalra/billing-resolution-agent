@@ -58,3 +58,31 @@ def refund_due(conn: sqlite3.Connection, ticket_id: int, charge_id: int) -> int:
         return 0
     paid = sum(c["remaining"] for c in charges)
     return max(0, min(charge["remaining"], paid - may_keep(charge)))
+
+
+def still_on_its_way(conn: sqlite3.Connection, ticket_id: int) -> bool:
+    """Whether every order of the ticket's customer may still arrive.
+
+    That means shipped, not delivered, not cancelled and not yet taken as lost.
+    """
+    orders = conn.execute(
+        """
+        SELECT orders.total_cents,
+               tickets.created_at AS raised_at,
+               cancellations.cancelled_at,
+               deliveries.status,
+               deliveries.shipped_at
+        FROM tickets
+        JOIN orders ON orders.customer_id = tickets.customer_id
+        LEFT JOIN cancellations ON cancellations.order_id = orders.id
+        LEFT JOIN deliveries ON deliveries.order_id = orders.id
+        WHERE tickets.id = ?
+        """,
+        (ticket_id,),
+    ).fetchall()
+    return bool(orders) and all(
+        order["status"] == "in_transit"
+        and not order["cancelled_at"]
+        and may_keep(order) > 0
+        for order in orders
+    )

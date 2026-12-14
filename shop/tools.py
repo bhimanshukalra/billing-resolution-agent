@@ -61,6 +61,10 @@ class ReadTools:
         """For checking what the model asks for. The model cannot run this."""
         return rules.refund_due(self._conn, self._ticket_id, charge_id)
 
+    def still_on_its_way(self) -> bool:
+        """For applying the delivery rules. The model cannot run this either."""
+        return rules.still_on_its_way(self._conn, self._ticket_id)
+
     def get_customer(self) -> dict:
         row = self._conn.execute(
             "SELECT id, name, email FROM customers WHERE id = ?",

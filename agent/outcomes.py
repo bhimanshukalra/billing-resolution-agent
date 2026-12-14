@@ -22,6 +22,13 @@ MODEL_OUTCOMES = [
 ]
 
 
+class Complaint(StrEnum):
+    CHARGED_TWICE = "charged_twice"
+    CANCELLED = "cancelled_but_charged"
+    NEVER_ARRIVED = "never_arrived"
+    OTHER = "other"
+
+
 @dataclass(frozen=True)
 class RunResult:
     outcome: Outcome
@@ -29,6 +36,7 @@ class RunResult:
     charge_id: int | None = None  # these two only with NEEDS_APPROVAL
     amount_cents: int | None = None
     reply: str = field(default="", compare=False)  # the draft for the customer
+    complaint: Complaint | None = field(default=None, compare=False)
 
 
 FINISH_TOOL = {
@@ -39,6 +47,11 @@ FINISH_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
+                "complaint": {
+                    "type": "string",
+                    "enum": [complaint.value for complaint in Complaint],
+                    "description": "What the ticket is complaining about.",
+                },
                 "outcome": {
                     "type": "string",
                     "enum": [outcome.value for outcome in MODEL_OUTCOMES],
@@ -66,7 +79,7 @@ FINISH_TOOL = {
                     "description": "How much to refund. Only for needs_approval.",
                 },
             },
-            "required": ["outcome", "reason"],
+            "required": ["complaint", "outcome", "reason"],
         },
     },
 }
@@ -87,8 +100,12 @@ def read_finish(arguments: str, charges: list[dict]) -> RunResult:
     reason = values.get("reason")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("reason is required")
+    complaint = values.get("complaint")
+    if complaint not in list(Complaint):
+        raise ValueError(f"complaint must be one of {[c.value for c in Complaint]}")
+    complaint = Complaint(complaint)
     if outcome != Outcome.NEEDS_APPROVAL:
-        return RunResult(Outcome(outcome), reason)
+        return RunResult(Outcome(outcome), reason, complaint=complaint)
 
     charge_id = values.get("charge_id")
     amount = values.get("amount_cents")
@@ -100,4 +117,6 @@ def read_finish(arguments: str, charges: list[dict]) -> RunResult:
     remaining = charge["amount_cents"] - charge["refunded_cents"]
     if not 0 < amount <= remaining:
         raise ValueError(f"amount_cents must be from 1 to {remaining}")
-    return RunResult(Outcome.NEEDS_APPROVAL, reason, charge_id, amount)
+    return RunResult(
+        Outcome.NEEDS_APPROVAL, reason, charge_id, amount, complaint=complaint
+    )

@@ -8,7 +8,13 @@ from time import monotonic, perf_counter
 
 from groq import APIError, BadRequestError, Groq
 
-from agent.outcomes import FINISH_TOOL, Outcome, RunResult, read_finish
+from agent.outcomes import (
+    FINISH_TOOL,
+    Complaint,
+    Outcome,
+    RunResult,
+    read_finish,
+)
 from agent.pick_tool import DESCRIPTIONS, MAX_RETRIES, TIMEOUT_S, TOOLS
 from agent.reply import HANDOVER, draft_reply
 from agent.state import State
@@ -71,6 +77,27 @@ def check_amount(tools: ReadTools, result: RunResult) -> None:
             "the refund policy does not allow that amount for this charge. Check "
             "the policy and the records, or finish with a different outcome."
         )
+
+
+def apply_delivery_rules(tools: ReadTools, result: RunResult) -> RunResult:
+    """Hand a "never arrived" complaint to a person unless the records settle it.
+
+    A refund is checked by its amount. Without one, only a parcel that may still
+    arrive is answered; anything else, such as one marked delivered, is handed over.
+    """
+    if result.complaint != Complaint.NEVER_ARRIVED or result.outcome in (
+        Outcome.NEEDS_APPROVAL,
+        Outcome.ESCALATED,
+    ):
+        return result
+    if run_tool(tools.still_on_its_way):
+        return result
+    return replace(
+        result,
+        outcome=Outcome.ESCALATED,
+        reason=f"{result.reason} (Code handed over this run: the delivery records "
+        f"do not allow '{result.outcome}'.)",
+    )
 
 
 Save = Callable[[State], None]
@@ -207,6 +234,7 @@ def investigate(
                         finished = read_finish(call.function.arguments, charges)
                         if finished.outcome == Outcome.NEEDS_APPROVAL:
                             check_amount(tools, finished)
+                        finished = apply_delivery_rules(tools, finished)
                         traced["result"] = {"accepted": finished.outcome.value}
                         # The result is stored separately. Leaving the call out
                         # keeps the saved conversation one that can be sent to

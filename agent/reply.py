@@ -7,7 +7,7 @@ something because a model or a ticket said so.
 from collections import Counter
 from datetime import datetime
 
-from agent.outcomes import Outcome, RunResult
+from agent.outcomes import Complaint, Outcome, RunResult
 from shop.rules import RETURN_FEE_CENTS
 
 HANDOVER = "A colleague needs to look at your ticket before we can give you an answer."
@@ -66,6 +66,12 @@ def body(result: RunResult, charges: list[dict]) -> str:
             return (
                 f"We have refunded {money(result.amount_cents)} for order {order_id}."
                 f"{fee_note(result, charges)}"
+            )
+        case Outcome.REFUSED if result.complaint == Complaint.NEVER_ARRIVED:
+            # Code lets this through only when every order really is in transit.
+            return (
+                f"{shown}\n\nOur records show your parcel is still in transit, so we "
+                "have not made a refund. It may still arrive."
             )
         case Outcome.REFUSED if any(c["refunded_cents"] for c in charges):
             return (

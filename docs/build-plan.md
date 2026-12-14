@@ -85,7 +85,7 @@ simultaneous resumes refund once.
 - [x] **5.2** Write a short refund policy, including partial refunds; add `get_policy`
 - [x] **5.3** Add `get_cancellation` and `get_delivery`
 - [x] **5.4** Cancelled but charged: refund in full, in part, or refuse, using the policy
-- [ ] **5.5** Never arrived: refund or hand over, using delivery records
+- [x] **5.5** Never arrived: refund or hand over, using delivery records
 - [ ] **5.6** Ask the customer when information is missing
 - [ ] **5.7** Extend the approval recheck to cancellation and delivery changes
 
