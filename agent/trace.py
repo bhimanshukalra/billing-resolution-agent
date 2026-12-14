@@ -4,6 +4,7 @@
 # 2026-12-14. Cached input is cheaper, so this is an upper bound.
 PRICES = {
     "openai/gpt-oss-120b": (0.33, 0.71),
+    "openai/gpt-oss-20b": (0.17, 0.36),
     "llama3.1:8b": (0.0, 0.0),  # these two run on this machine
     "qwen3:8b": (0.0, 0.0),
 }
