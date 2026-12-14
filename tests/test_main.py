@@ -17,7 +17,7 @@ def path(tmp_path: Path) -> Path:
 @pytest.fixture
 def agent_asks_for_approval(monkeypatch: pytest.MonkeyPatch) -> None:
     result = RunResult(Outcome.NEEDS_APPROVAL, "Charged twice.", 1002, 4999)
-    monkeypatch.setattr(main, "run_model", lambda tools: result)
+    monkeypatch.setattr(main, "run_model", lambda tools, save: result)
 
 
 def statuses(path: Path) -> list[str]:
@@ -91,10 +91,21 @@ def test_other_outcomes_file_no_request(
     path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     refused = RunResult(Outcome.REFUSED, "Two orders.")
-    monkeypatch.setattr(main, "run_model", lambda tools: refused)
+    monkeypatch.setattr(main, "run_model", lambda tools, save: refused)
     assert main.main(["run", "2"], path) == 0
     assert statuses(path) == []
 
 
 def test_unknown_ticket(path: Path) -> None:
     assert main.main(["run", "99"], path) == 1
+
+
+@pytest.mark.usefixtures("agent_asks_for_approval")
+def test_the_run_is_saved_and_the_approval_points_to_it(path: Path) -> None:
+    main.main(["run", "1"], path)
+    conn = connect(path)
+    row = conn.execute(
+        "SELECT runs.status FROM approvals JOIN runs ON runs.id = approvals.run_id"
+    ).fetchone()
+    conn.close()
+    assert row["status"] == "needs_approval"

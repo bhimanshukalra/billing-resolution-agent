@@ -10,14 +10,14 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from uuid import uuid4
 
 from groq import Groq
 
-from agent.loop import run_agent
+from agent.loop import Save, run_agent
 from agent.outcomes import Outcome, RunResult
 from agent.pick_tool import MAX_RETRIES, TIMEOUT_S
 from agent.reply import draft_reply, money
+from agent.store import finish_run, save_state, start_run
 from shop.approvals import create_approval, decide, pending_approvals
 from shop.db import connect, create_tables
 from shop.refunds import RefundRefused, RefundRequest, refund_charge
@@ -27,18 +27,22 @@ from shop.tools import ReadTools
 DATABASE = Path("shop.db")
 
 
-def run_model(tools: ReadTools) -> RunResult:
+def run_model(tools: ReadTools, save: Save) -> RunResult:
     client = Groq(timeout=TIMEOUT_S, max_retries=MAX_RETRIES)  # reads GROQ_API_KEY
-    return run_agent(client, os.environ["MODEL_NAME"], tools)
+    return run_agent(client, os.environ["MODEL_NAME"], tools, save)
 
 
 def run(conn, ticket_id: int) -> None:
-    result = run_model(ReadTools(conn, ticket_id))
+    tools = ReadTools(conn, ticket_id)  # refuses an unknown ticket
+    run_id = start_run(conn, ticket_id)
+    print(f"Run {run_id}")
+    result = run_model(tools, lambda state: save_state(conn, run_id, state))
+    finish_run(conn, run_id, result)
     print(f"{result.outcome}: {result.reason}")
     print(f"\nDraft reply:\n{result.reply}")
     if result.outcome == Outcome.NEEDS_APPROVAL:
         approval = create_approval(
-            conn, uuid4().hex, ticket_id, result.charge_id, result.amount_cents
+            conn, run_id, ticket_id, result.charge_id, result.amount_cents
         )
         print(f"\nWaiting for approval {approval['id']}.")
 

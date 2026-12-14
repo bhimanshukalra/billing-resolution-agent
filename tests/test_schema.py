@@ -39,7 +39,7 @@ def add_refund(
     )
 
 
-def test_has_the_six_tables(db: sqlite3.Connection) -> None:
+def test_has_the_seven_tables(db: sqlite3.Connection) -> None:
     rows = db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     names = {row["name"] for row in rows}
     assert names == {
@@ -49,6 +49,7 @@ def test_has_the_six_tables(db: sqlite3.Connection) -> None:
         "tickets",
         "refunds",
         "approvals",
+        "runs",
     }
 
 

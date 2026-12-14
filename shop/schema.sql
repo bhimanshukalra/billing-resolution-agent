@@ -56,3 +56,23 @@ CREATE TABLE approvals (
     expires_at   TEXT NOT NULL CHECK (expires_at > created_at),
     decided_at   TEXT  -- when a person approved or rejected it
 ) STRICT;
+
+-- One investigation of a ticket. It is saved after every step, and stays
+-- 'running' until it has a result, so a stopped run can be picked up again.
+CREATE TABLE runs (
+    id           TEXT PRIMARY KEY,
+    ticket_id    INTEGER NOT NULL REFERENCES tickets (id),
+    status       TEXT NOT NULL DEFAULT 'running'
+                 CHECK (status IN ('running', 'refunded', 'refused',
+                        'needs_approval', 'needs_customer_answer', 'escalated',
+                        'failed')),
+    messages     TEXT NOT NULL DEFAULT '[]',  -- the conversation, as JSON
+    steps        INTEGER NOT NULL DEFAULT 0,  -- model calls made
+    tokens       INTEGER NOT NULL DEFAULT 0,
+    reason       TEXT,
+    charge_id    INTEGER,
+    amount_cents INTEGER,
+    reply        TEXT,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+) STRICT;

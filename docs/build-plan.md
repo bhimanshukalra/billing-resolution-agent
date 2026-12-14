@@ -72,7 +72,7 @@ wrong-amount approval, or for an account that changed after approval.
 
 ## Phase 4: Saved state and traces
 
-- [ ] **4.1** Save state after every step
+- [x] **4.1** Save state after every step
 - [ ] **4.2** Resume a stopped run
 - [ ] **4.3** Trace each step: model, tool, input, result, tokens, cost, latency
 

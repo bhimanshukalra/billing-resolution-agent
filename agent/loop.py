@@ -11,6 +11,7 @@ from groq import APIError, BadRequestError, Groq
 from agent.outcomes import FINISH_TOOL, Outcome, RunResult, read_finish
 from agent.pick_tool import MAX_RETRIES, TIMEOUT_S, TOOLS
 from agent.reply import HANDOVER, draft_reply
+from agent.state import State
 from shop.db import connect, create_tables
 from shop.seed import seed
 from shop.tools import ReadTools
@@ -57,10 +58,18 @@ def run_tool[T](tool: Callable[[], T]) -> T:
             raise ToolFailed(f"a tool failed twice: {error}") from error
 
 
-def run_agent(client: Groq, model: str, tools: ReadTools) -> RunResult:
-    """Investigate one ticket. Every run returns a result with a named outcome."""
+Save = Callable[[State], None]
+
+
+def run_agent(
+    client: Groq, model: str, tools: ReadTools, save: Save = lambda state: None
+) -> RunResult:
+    """Investigate one ticket. Every run returns a result with a named outcome.
+
+    `save` is given the state before the first model call and after every step.
+    """
     try:
-        result = investigate(client, model, tools)
+        result = investigate(client, model, tools, save)
     except ToolFailed as error:
         result = RunResult(Outcome.ESCALATED, str(error))
     return replace(result, reply=write_reply(result, tools))
@@ -75,7 +84,7 @@ def write_reply(result: RunResult, tools: ReadTools) -> str:
     return draft_reply(result, customer, charges)
 
 
-def investigate(client: Groq, model: str, tools: ReadTools) -> RunResult:
+def investigate(client: Groq, model: str, tools: ReadTools, save: Save) -> RunResult:
     # Only the functions listed here can ever run.
     runnable = {
         "get_customer": tools.get_customer,
@@ -86,14 +95,15 @@ def investigate(client: Groq, model: str, tools: ReadTools) -> RunResult:
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": run_tool(tools.get_ticket)["body"]},
     ]
+    state = State(messages)
+    save(state)
     started = monotonic()
-    tokens_used = 0
 
-    for _ in range(MAX_STEPS):
+    while state.steps < MAX_STEPS:
         seconds_left = MAX_SECONDS - (monotonic() - started)
         if seconds_left <= 0:
             return RunResult(Outcome.FAILED, f"time limit of {MAX_SECONDS}s reached")
-        if tokens_used >= MAX_TOKENS:
+        if state.tokens >= MAX_TOKENS:
             return RunResult(Outcome.FAILED, f"token limit of {MAX_TOKENS} reached")
         try:
             response = client.chat.completions.create(
@@ -112,11 +122,13 @@ def investigate(client: Groq, model: str, tools: ReadTools) -> RunResult:
         except APIError as error:
             return RunResult(Outcome.FAILED, f"model call failed: {error}")
         else:
-            tokens_used += response.usage.total_tokens
+            state.tokens += response.usage.total_tokens
             reply = response.choices[0].message
+        state.steps += 1
         if reply is None or not reply.tool_calls:
             # Ask again. This uses up one of the steps.
             messages.append({"role": "system", "content": CALL_A_TOOL})
+            save(state)
             continue
 
         # First what the model asked for, then one result per request.
@@ -144,7 +156,12 @@ def investigate(client: Groq, model: str, tools: ReadTools) -> RunResult:
                     if len(reply.tool_calls) > 1:
                         raise ValueError("call finish on its own")
                     charges = run_tool(tools.get_charges)
-                    return read_finish(call.function.arguments, charges)
+                    finished = read_finish(call.function.arguments, charges)
+                    # The result is stored separately. Leaving the call out keeps
+                    # the saved conversation one that can be sent to the model.
+                    messages.pop()
+                    save(state)
+                    return finished
                 except ValueError as error:
                     result = {"error": str(error)}
             elif name in runnable:
@@ -159,6 +176,7 @@ def investigate(client: Groq, model: str, tools: ReadTools) -> RunResult:
                     "content": json.dumps(result),
                 }
             )
+        save(state)
 
     return RunResult(Outcome.FAILED, f"no result after {MAX_STEPS} model calls")
 
