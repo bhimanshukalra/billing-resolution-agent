@@ -17,3 +17,7 @@ planning/
 
 # Local database
 *.db
+
+# The web page and its server
+node_modules/
+demo-data/
