@@ -4,10 +4,13 @@ uv run main.py init
 uv run --env-file .env main.py run 1
 uv run main.py pending
 uv run main.py approve 1
+uv run --env-file .env main.py resume RUN_ID
 """
 
 import argparse
+import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -17,8 +20,20 @@ from agent.loop import Save, run_agent
 from agent.outcomes import Outcome, RunResult
 from agent.pick_tool import MAX_RETRIES, TIMEOUT_S
 from agent.reply import draft_reply, money
-from agent.store import finish_run, save_state, start_run
-from shop.approvals import create_approval, decide, pending_approvals
+from agent.state import State
+from agent.store import (
+    finish_run,
+    load_run,
+    mark_refunded,
+    save_state,
+    start_run,
+)
+from shop.approvals import (
+    create_approval,
+    decide,
+    find_approval,
+    pending_approvals,
+)
 from shop.db import connect, create_tables
 from shop.refunds import RefundRefused, RefundRequest, refund_charge
 from shop.seed import seed
@@ -27,24 +42,67 @@ from shop.tools import ReadTools
 DATABASE = Path("shop.db")
 
 
-def run_model(tools: ReadTools, save: Save) -> RunResult:
+def run_model(tools: ReadTools, save: Save, state: State) -> RunResult:
     client = Groq(timeout=TIMEOUT_S, max_retries=MAX_RETRIES)  # reads GROQ_API_KEY
-    return run_agent(client, os.environ["MODEL_NAME"], tools, save)
+    return run_agent(client, os.environ["MODEL_NAME"], tools, save, state)
 
 
 def run(conn, ticket_id: int) -> None:
-    tools = ReadTools(conn, ticket_id)  # refuses an unknown ticket
+    ReadTools(conn, ticket_id)  # refuses an unknown ticket before saving a run
     run_id = start_run(conn, ticket_id)
-    print(f"Run {run_id}")
-    result = run_model(tools, lambda state: save_state(conn, run_id, state))
-    finish_run(conn, run_id, result)
-    print(f"{result.outcome}: {result.reason}")
-    print(f"\nDraft reply:\n{result.reply}")
-    if result.outcome == Outcome.NEEDS_APPROVAL:
-        approval = create_approval(
-            conn, run_id, ticket_id, result.charge_id, result.amount_cents
+    print(f"Run {run_id}", flush=True)  # needed to resume, so show it at once
+    resume(conn, run_id)
+
+
+def investigate(conn, saved: dict) -> None:
+    """Carry a running run on to its result, from wherever it was saved."""
+    run_id = saved["id"]
+    state = State(json.loads(saved["messages"]), saved["steps"], saved["tokens"])
+    tools = ReadTools(conn, saved["ticket_id"])
+    try:
+        result = run_model(tools, lambda s: save_state(conn, run_id, s), state)
+        finish_run(conn, run_id, result)
+    except ValueError:
+        # Another process may have finished this run first. Its result stands.
+        if load_run(conn, run_id)["status"] == "running":
+            raise
+
+
+def file_approval(conn, saved: dict) -> dict:
+    """The run's approval request, filing it now if that has not happened."""
+    approval = find_approval(conn, saved["id"])
+    if approval:
+        return approval
+    try:
+        return create_approval(
+            conn,
+            saved["id"],
+            saved["ticket_id"],
+            saved["charge_id"],
+            saved["amount_cents"],
         )
+    except sqlite3.IntegrityError:  # another process filed it just now
+        return find_approval(conn, saved["id"])
+
+
+def resume(conn, run_id: str) -> None:
+    """Do whatever a run still needs. Safe to repeat, and to run twice at once."""
+    saved = load_run(conn, run_id)
+    if saved["status"] == "running":
+        investigate(conn, saved)
+        saved = load_run(conn, run_id)
+
+    print(f"{saved['status']}: {saved['reason']}")
+    print(f"\nDraft reply:\n{saved['reply']}")
+    if saved["status"] != Outcome.NEEDS_APPROVAL:
+        return
+    approval = file_approval(conn, saved)
+    if approval["status"] == "pending":
         print(f"\nWaiting for approval {approval['id']}.")
+    elif approval["status"] == "approved":
+        pay(conn, approval)  # it stopped between the approval and the payment
+    else:
+        print(f"\nApproval {approval['id']} was rejected.")
 
 
 def pay(conn, approval: dict) -> None:
@@ -58,10 +116,10 @@ def pay(conn, approval: dict) -> None:
     refund_charge(conn, approval["ticket_id"], request)
     result = RunResult(Outcome.REFUNDED, "", request.charge_id, request.amount_cents)
     tools = ReadTools(conn, approval["ticket_id"])
+    reply = draft_reply(result, tools.get_customer(), tools.get_charges())
+    mark_refunded(conn, approval["run_id"], reply)
     print(f"Refunded {money(request.amount_cents)}.")
-    print(
-        f"\nDraft reply:\n{draft_reply(result, tools.get_customer(), tools.get_charges())}"
-    )
+    print(f"\nDraft reply:\n{reply}")
 
 
 def show_pending(conn) -> None:
@@ -93,6 +151,7 @@ def main(argv: list[str] | None = None, database: Path = DATABASE) -> int:
     commands.add_parser("pending", help="list requests waiting for a decision")
     for name, what in [("run", "ticket"), ("approve", "id"), ("reject", "id")]:
         commands.add_parser(name).add_argument(what, type=int)
+    commands.add_parser("resume", help="carry on a stopped run").add_argument("run_id")
     args = parser.parse_args(argv)
 
     if args.command == "init":
@@ -111,6 +170,8 @@ def main(argv: list[str] | None = None, database: Path = DATABASE) -> int:
             print(f"Created {database}.")
         elif args.command == "run":
             run(conn, args.ticket)
+        elif args.command == "resume":
+            resume(conn, args.run_id)
         elif args.command == "pending":
             show_pending(conn)
         else:

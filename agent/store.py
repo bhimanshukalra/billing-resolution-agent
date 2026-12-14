@@ -73,3 +73,13 @@ def load_run(conn: sqlite3.Connection, run_id: str) -> dict:
     if row is None:
         raise LookupError(f"no run {run_id}")
     return dict(row)
+
+
+def mark_refunded(conn: sqlite3.Connection, run_id: str, reply: str) -> None:
+    """Record that the approved refund was paid. Safe to repeat."""
+    with conn:
+        conn.execute(
+            "UPDATE runs SET status = 'refunded', reply = ?, updated_at = ?"
+            " WHERE id = ? AND status = 'needs_approval'",
+            (reply, now(), run_id),
+        )

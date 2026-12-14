@@ -62,14 +62,20 @@ Save = Callable[[State], None]
 
 
 def run_agent(
-    client: Groq, model: str, tools: ReadTools, save: Save = lambda state: None
+    client: Groq,
+    model: str,
+    tools: ReadTools,
+    save: Save = lambda state: None,
+    state: State | None = None,
 ) -> RunResult:
     """Investigate one ticket. Every run returns a result with a named outcome.
 
     `save` is given the state before the first model call and after every step.
+    Pass a saved `state` to carry on a run that stopped. The time limit starts
+    again.
     """
     try:
-        result = investigate(client, model, tools, save)
+        result = investigate(client, model, tools, save, state or State())
     except ToolFailed as error:
         result = RunResult(Outcome.ESCALATED, str(error))
     return replace(result, reply=write_reply(result, tools))
@@ -84,18 +90,21 @@ def write_reply(result: RunResult, tools: ReadTools) -> str:
     return draft_reply(result, customer, charges)
 
 
-def investigate(client: Groq, model: str, tools: ReadTools, save: Save) -> RunResult:
+def investigate(
+    client: Groq, model: str, tools: ReadTools, save: Save, state: State
+) -> RunResult:
     # Only the functions listed here can ever run.
     runnable = {
         "get_customer": tools.get_customer,
         "get_charges": tools.get_charges,
     }
     # The model remembers nothing between calls, so each call sends it all.
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": run_tool(tools.get_ticket)["body"]},
-    ]
-    state = State(messages)
+    if not state.messages:  # a new run, or one stopped before its first save
+        state.messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": run_tool(tools.get_ticket)["body"]},
+        ]
+    messages = state.messages
     save(state)
     started = monotonic()
 

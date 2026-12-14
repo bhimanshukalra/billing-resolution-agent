@@ -93,6 +93,12 @@ def create_approval(
     return dict(row)
 
 
+def find_approval(conn: sqlite3.Connection, run_id: str) -> dict | None:
+    """The request a run has filed, if it has. A run files at most one."""
+    row = conn.execute("SELECT * FROM approvals WHERE run_id = ?", (run_id,)).fetchone()
+    return dict(row) if row else None
+
+
 def decide(
     conn: sqlite3.Connection,
     approval_id: int,

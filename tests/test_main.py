@@ -17,7 +17,7 @@ def path(tmp_path: Path) -> Path:
 @pytest.fixture
 def agent_asks_for_approval(monkeypatch: pytest.MonkeyPatch) -> None:
     result = RunResult(Outcome.NEEDS_APPROVAL, "Charged twice.", 1002, 4999)
-    monkeypatch.setattr(main, "run_model", lambda tools, save: result)
+    monkeypatch.setattr(main, "run_model", lambda tools, save, state: result)
 
 
 def statuses(path: Path) -> list[str]:
@@ -91,7 +91,7 @@ def test_other_outcomes_file_no_request(
     path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     refused = RunResult(Outcome.REFUSED, "Two orders.")
-    monkeypatch.setattr(main, "run_model", lambda tools, save: refused)
+    monkeypatch.setattr(main, "run_model", lambda tools, save, state: refused)
     assert main.main(["run", "2"], path) == 0
     assert statuses(path) == []
 
