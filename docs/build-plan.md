@@ -109,9 +109,9 @@ is clear where the agent wins and where it does not.
 
 ## Phase 7: Publish
 
-- [ ] **7.1** One-screen React page: complaint and evidence, proposed action and drafted reply,
+- [x] **7.1** One-screen React page: complaint and evidence, proposed action and drafted reply,
   approve and reject, trace with cost and time. No login, dashboards or chat.
-- [ ] **7.2** Approve and reject go through the backend's approval check. For a public demo: fake data
+- [x] **7.2** Approve and reject go through the backend's approval check. For a public demo: fake data
   only, preset complaints, per-visitor limits and a spending cap
 - [ ] **7.3** README: problem, demo, results, diagram, design choices, limitations, quickstart
 - [ ] **7.4** 60-90 second recording, including a refused refund
