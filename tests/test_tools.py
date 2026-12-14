@@ -3,6 +3,7 @@ import sqlite3
 from collections.abc import Iterator
 
 import pytest
+from conftest import add_refund
 
 from shop.db import connect, create_tables
 from shop.seed import seed
@@ -56,11 +57,7 @@ def test_get_charges_never_returns_another_customers(
 
 def test_get_charges_adds_up_refunds(db: sqlite3.Connection) -> None:
     for amount, key in [(1000, "a"), (500, "b")]:
-        db.execute(
-            "INSERT INTO refunds (charge_id, amount_cents, idempotency_key, created_at)"
-            " VALUES (1001, ?, ?, '2026-11-03T09:00:00Z')",
-            (amount, key),
-        )
+        add_refund(db, 1001, amount, key)
     charges = ReadTools(db, ticket_id=1).get_charges()
     assert [c["refunded_cents"] for c in charges] == [1500, 0]
 

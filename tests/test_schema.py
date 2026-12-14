@@ -13,17 +13,29 @@ def db() -> Iterator[sqlite3.Connection]:
     conn.execute("INSERT INTO customers VALUES (1, 'Asha Rao', 'asha@example.com')")
     conn.execute("INSERT INTO orders VALUES (1, 1, 2500, '2026-01-05T10:00:00Z')")
     conn.execute("INSERT INTO charges VALUES (1, 1, 2500, '2026-01-05T10:00:01Z')")
+    conn.execute("INSERT INTO tickets VALUES (1, 1, 'Help', '2026-01-05T11:00:00Z')")
+    for run_id in ("run-1", "run-2"):
+        conn.execute(
+            "INSERT INTO approvals (run_id, ticket_id, customer_id, charge_id,"
+            " amount_cents, created_at, expires_at) VALUES"
+            " (?, 1, 1, 1, 2500, '2026-01-05T11:00:00Z', '2026-01-06T11:00:00Z')",
+            (run_id,),
+        )
     yield conn
     conn.close()
 
 
 def add_refund(
-    db: sqlite3.Connection, charge_id: int, amount_cents: object, key: str
+    db: sqlite3.Connection,
+    charge_id: int,
+    amount_cents: object,
+    key: str,
+    approval_id: int | None = 1,
 ) -> None:
     db.execute(
-        "INSERT INTO refunds (charge_id, amount_cents, idempotency_key, created_at)"
-        " VALUES (?, ?, ?, '2026-01-06T09:00:00Z')",
-        (charge_id, amount_cents, key),
+        "INSERT INTO refunds (approval_id, charge_id, amount_cents, idempotency_key,"
+        " created_at) VALUES (?, ?, ?, ?, '2026-01-06T09:00:00Z')",
+        (approval_id, charge_id, amount_cents, key),
     )
 
 
@@ -57,3 +69,17 @@ def test_refund_amount_must_be_positive_whole_cents(
 def test_refund_needs_an_existing_charge(db: sqlite3.Connection) -> None:
     with pytest.raises(sqlite3.IntegrityError):
         add_refund(db, 99, 1000, "key-1")
+
+
+def test_one_approval_pays_one_refund(db: sqlite3.Connection) -> None:
+    add_refund(db, 1, 100, "key-1", approval_id=1)
+    with pytest.raises(sqlite3.IntegrityError):
+        add_refund(db, 1, 100, "key-2", approval_id=1)
+
+
+@pytest.mark.parametrize("approval_id", [None, 99])
+def test_a_refund_needs_an_approval(
+    db: sqlite3.Connection, approval_id: int | None
+) -> None:
+    with pytest.raises(sqlite3.IntegrityError):
+        add_refund(db, 1, 100, "key-1", approval_id=approval_id)

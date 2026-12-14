@@ -17,9 +17,10 @@ from groq import Groq
 from agent.loop import run_agent
 from agent.outcomes import Outcome, RunResult
 from agent.pick_tool import MAX_RETRIES, TIMEOUT_S
-from agent.reply import money
+from agent.reply import draft_reply, money
 from shop.approvals import create_approval, decide, pending_approvals
 from shop.db import connect, create_tables
+from shop.refunds import RefundRefused, RefundRequest, refund_charge
 from shop.seed import seed
 from shop.tools import ReadTools
 
@@ -40,6 +41,23 @@ def run(conn, ticket_id: int) -> None:
             conn, uuid4().hex, ticket_id, result.charge_id, result.amount_cents
         )
         print(f"\nWaiting for approval {approval['id']}.")
+
+
+def pay(conn, approval: dict) -> None:
+    """Carry out an approved refund, and draft the reply that says so."""
+    request = RefundRequest(
+        approval["id"],
+        approval["charge_id"],
+        approval["amount_cents"],
+        f"approval-{approval['id']}",  # so a retry cannot pay twice
+    )
+    refund_charge(conn, approval["ticket_id"], request)
+    result = RunResult(Outcome.REFUNDED, "", request.charge_id, request.amount_cents)
+    tools = ReadTools(conn, approval["ticket_id"])
+    print(f"Refunded {money(request.amount_cents)}.")
+    print(
+        f"\nDraft reply:\n{draft_reply(result, tools.get_customer(), tools.get_charges())}"
+    )
 
 
 def show_pending(conn) -> None:
@@ -93,8 +111,10 @@ def main(argv: list[str] | None = None, database: Path = DATABASE) -> int:
             show_pending(conn)
         else:
             decided = decide(conn, args.id, args.command == "approve")
-            print(f"Approval {decided['id']} {decided['status']}. No money has moved.")
-    except (LookupError, ValueError) as error:
+            print(f"Approval {decided['id']} {decided['status']}.")
+            if decided["status"] == "approved":
+                pay(conn, decided)
+    except (LookupError, ValueError, RefundRefused) as error:
         print(error, file=sys.stderr)
         return 1
     finally:

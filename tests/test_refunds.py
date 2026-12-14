@@ -1,16 +1,22 @@
 import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Barrier
+from uuid import uuid4
 
 import pytest
 
+from shop.approvals import create_approval, decide
 from shop.db import connect, create_tables
 from shop.refunds import RefundRefused, RefundRequest, refund_charge
 from shop.seed import seed
 
 # Ticket 1's customer owns charges 1001 and 1002, each for 4999.
+
+NOW = datetime(2026, 11, 3, 9, 0, tzinfo=UTC)
+TOO_LATE = NOW + timedelta(hours=24)
 
 
 @pytest.fixture
@@ -30,50 +36,145 @@ def db(path: Path) -> Iterator[sqlite3.Connection]:
     conn.close()
 
 
+def ask(db: sqlite3.Connection, charge_id: int = 1001, amount: int = 4999) -> int:
+    """A request still waiting for a person."""
+    return create_approval(db, uuid4().hex, 1, charge_id, amount, now=NOW)["id"]
+
+
+def approved(db: sqlite3.Connection, charge_id: int = 1001, amount: int = 4999) -> int:
+    approval_id = ask(db, charge_id, amount)
+    decide(db, approval_id, True, now=NOW)
+    return approval_id
+
+
+def pay(
+    db: sqlite3.Connection,
+    approval_id: int,
+    charge_id: int = 1001,
+    amount: int = 4999,
+    key: str = "a",
+    ticket_id: int = 1,
+    now: datetime = NOW,
+) -> dict:
+    request = RefundRequest(approval_id, charge_id, amount, key)
+    return refund_charge(db, ticket_id, request, now=now)
+
+
 def refunded(db: sqlite3.Connection) -> list[tuple[int, int]]:
     rows = db.execute("SELECT charge_id, amount_cents FROM refunds ORDER BY id")
     return [tuple(row) for row in rows]
 
 
-def test_refund_is_saved(path: Path, db: sqlite3.Connection) -> None:
-    result = refund_charge(db, 1, RefundRequest(1001, 4999, "a"))
+def test_an_approved_refund_is_saved(path: Path, db: sqlite3.Connection) -> None:
+    result = pay(db, approved(db))
     assert (result["charge_id"], result["amount_cents"]) == (1001, 4999)
     other = connect(path)
     assert refunded(other) == [(1001, 4999)]
     other.close()
 
 
-def test_repeated_call_refunds_once(db: sqlite3.Connection) -> None:
-    request = RefundRequest(1001, 4999, "a")
-    first = refund_charge(db, 1, request)
-    assert refund_charge(db, 1, request) == first
-    assert refunded(db) == [(1001, 4999)]
+# No money moves without an approval that matches in every way.
 
 
-@pytest.mark.parametrize(("charge_id", "amount"), [(1002, 1000), (1001, 500)])
-def test_key_cannot_be_reused_for_a_different_refund(
-    db: sqlite3.Connection, charge_id: int, amount: int
-) -> None:
-    refund_charge(db, 1, RefundRequest(1001, 1000, "a"))
-    with pytest.raises(RefundRefused):
-        refund_charge(db, 1, RefundRequest(charge_id, amount, "a"))
-    assert refunded(db) == [(1001, 1000)]
+@pytest.mark.parametrize("approval_id", [None, "", 0])
+def test_an_empty_approval_is_rejected(approval_id: object) -> None:
+    with pytest.raises(ValueError, match="approval_id"):
+        RefundRequest(approval_id, 1001, 4999, "a")
 
 
-def test_refund_above_the_charge_is_refused(db: sqlite3.Connection) -> None:
-    with pytest.raises(RefundRefused):
-        refund_charge(db, 1, RefundRequest(1001, 5000, "a"))
+def test_an_approval_that_does_not_exist(db: sqlite3.Connection) -> None:
+    with pytest.raises(RefundRefused, match="no such approval"):
+        pay(db, 99)
     assert refunded(db) == []
 
 
-def test_partial_refunds_cannot_add_up_past_the_charge(
+def test_a_request_nobody_has_decided(db: sqlite3.Connection) -> None:
+    with pytest.raises(RefundRefused, match="pending"):
+        pay(db, ask(db))
+    assert refunded(db) == []
+
+
+def test_a_rejected_request(db: sqlite3.Connection) -> None:
+    approval_id = ask(db)
+    decide(db, approval_id, False, now=NOW)
+    with pytest.raises(RefundRefused, match="rejected"):
+        pay(db, approval_id)
+    assert refunded(db) == []
+
+
+def test_an_expired_approval(db: sqlite3.Connection) -> None:
+    with pytest.raises(RefundRefused, match="expired"):
+        pay(db, approved(db), now=TOO_LATE)
+    assert refunded(db) == []
+
+
+def test_an_approval_for_another_ticket(db: sqlite3.Connection) -> None:
+    db.execute("INSERT INTO tickets VALUES (3, 1, 'Me again.', '2026-11-03T08:45:00Z')")
+    db.commit()
+    with pytest.raises(RefundRefused, match="ticket"):
+        pay(db, approved(db), ticket_id=3)
+    assert refunded(db) == []
+
+
+@pytest.mark.parametrize(("charge_id", "amount"), [(1002, 4999), (1001, 4998)])
+def test_an_approval_for_a_different_charge_or_amount(
+    db: sqlite3.Connection, charge_id: int, amount: int
+) -> None:
+    with pytest.raises(RefundRefused, match="does not match"):
+        pay(db, approved(db), charge_id=charge_id, amount=amount)
+    assert refunded(db) == []
+
+
+def test_an_approval_whose_customer_no_longer_owns_the_ticket(
     db: sqlite3.Connection,
 ) -> None:
-    refund_charge(db, 1, RefundRequest(1001, 3000, "a"))
-    with pytest.raises(RefundRefused):
-        refund_charge(db, 1, RefundRequest(1001, 2000, "b"))
-    refund_charge(db, 1, RefundRequest(1001, 1999, "c"))
-    assert refunded(db) == [(1001, 3000), (1001, 1999)]
+    approval_id = approved(db)
+    db.execute("UPDATE orders SET customer_id = 2 WHERE id = 101")
+    db.execute("UPDATE tickets SET customer_id = 2 WHERE id = 1")
+    db.commit()
+    with pytest.raises(RefundRefused, match="customer"):
+        pay(db, approval_id)
+    assert refunded(db) == []
+
+
+def test_an_approval_works_once(db: sqlite3.Connection) -> None:
+    approval_id = approved(db, amount=1000)
+    pay(db, approval_id, amount=1000, key="a")
+    with pytest.raises(RefundRefused, match="already used"):
+        pay(db, approval_id, amount=1000, key="b")
+    assert refunded(db) == [(1001, 1000)]
+
+
+# Retries and limits.
+
+
+def test_a_repeated_call_refunds_once_even_after_expiry(
+    db: sqlite3.Connection,
+) -> None:
+    approval_id = approved(db)
+    first = pay(db, approval_id)
+    assert pay(db, approval_id, now=TOO_LATE) == first
+    assert refunded(db) == [(1001, 4999)]
+
+
+def test_a_key_cannot_be_reused_for_a_different_refund(
+    db: sqlite3.Connection,
+) -> None:
+    first, second = approved(db, amount=1000), approved(db, amount=1000)
+    pay(db, first, amount=1000, key="a")
+    with pytest.raises(RefundRefused, match="key"):
+        pay(db, second, amount=1000, key="a")
+    assert refunded(db) == [(1001, 1000)]
+
+
+def test_approved_refunds_cannot_add_up_past_the_charge(
+    db: sqlite3.Connection,
+) -> None:
+    first, second = approved(db, amount=3000), approved(db, amount=2000)
+    pay(db, first, amount=3000, key="a")
+    with pytest.raises(RefundRefused, match="1999 cents remain"):
+        pay(db, second, amount=2000, key="b")
+    assert refunded(db) == [(1001, 3000)]
 
 
 @pytest.mark.parametrize("charge_id", [2001, 9999])
@@ -81,7 +182,7 @@ def test_only_the_ticket_customers_charges_can_be_refunded(
     db: sqlite3.Connection, charge_id: int
 ) -> None:
     with pytest.raises(RefundRefused):
-        refund_charge(db, 1, RefundRequest(charge_id, 100, "a"))
+        pay(db, approved(db), charge_id=charge_id)
     assert refunded(db) == []
 
 
@@ -101,26 +202,28 @@ def test_only_the_ticket_customers_charges_can_be_refunded(
 )
 def test_bad_input_is_rejected(charge_id, amount, key) -> None:
     with pytest.raises(ValueError):
-        RefundRequest(charge_id, amount, key)
+        RefundRequest(1, charge_id, amount, key)
 
 
 @pytest.mark.parametrize("keys", [("a", "a"), ("a", "b")])
-def test_simultaneous_calls_refund_once(path: Path, keys: tuple[str, str]) -> None:
+@pytest.mark.parametrize("approvals", [1, 2])
+def test_simultaneous_calls_refund_once(
+    path: Path, db: sqlite3.Connection, keys: tuple[str, str], approvals: int
+) -> None:
+    ids = [approved(db) for _ in range(approvals)]
     start = Barrier(2)
 
-    def attempt(key: str) -> None:
+    def attempt(n: int) -> None:
         conn = connect(path)
         start.wait()
         try:
-            refund_charge(conn, 1, RefundRequest(1001, 4999, key))
+            pay(conn, ids[n % approvals], key=keys[n])
         except RefundRefused:
             pass
         finally:
             conn.close()
 
     with ThreadPoolExecutor(2) as pool:
-        list(pool.map(attempt, keys))
+        list(pool.map(attempt, range(2)))
 
-    conn = connect(path)
-    assert refunded(conn) == [(1001, 4999)]
-    conn.close()
+    assert refunded(db) == [(1001, 4999)]

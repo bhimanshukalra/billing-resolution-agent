@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import add_refund
 from groq import APIConnectionError, BadRequestError
 
 from agent.loop import (
@@ -177,10 +178,7 @@ def test_finish_that_is_not_json_does_not_count(db: sqlite3.Connection) -> None:
 
 
 def test_cannot_ask_to_refund_more_than_is_left(db: sqlite3.Connection) -> None:
-    db.execute(
-        "INSERT INTO refunds (charge_id, amount_cents, idempotency_key, created_at)"
-        " VALUES (1001, 4000, 'a', '2026-11-03T09:00:00Z')"
-    )
+    add_refund(db, 1001, 4000, "a")
     result, _ = run(db, finishes(**APPROVAL), finishes(**REFUSAL))
     assert result.outcome == Outcome.REFUSED
 

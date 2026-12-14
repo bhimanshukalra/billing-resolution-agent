@@ -88,8 +88,24 @@ Earlier refunds on the charge are added up, and a new one must fit in what remai
 </details>
 
 <details>
-<summary>What does refund_charge not protect against yet?</summary>
+<summary>What does refund_charge not protect against?</summary>
 
-It does not check approvals yet, so the agent must not have it until then. It also allows both charges of a duplicate to be refunded.
+It refunds only what a person approved, but does not check that the person judged well: if both charges of a duplicate are approved, both are refunded.
+
+</details>
+
+## Approvals
+
+<details>
+<summary>What must be true for money to move?</summary>
+
+An approval that exists, was approved by a person, has not expired or been used, and matches the ticket, customer, charge and amount exactly. The charge must also have enough left.
+
+</details>
+
+<details>
+<summary>Why does a retry succeed after the approval has expired?</summary>
+
+It moves no money. It reports the refund already made, so the caller is not told that a payment failed when it did not.
 
 </details>

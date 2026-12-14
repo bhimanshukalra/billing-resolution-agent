@@ -27,6 +27,21 @@ def statuses(path: Path) -> list[str]:
     return found
 
 
+def refunds(path: Path) -> list[tuple[int, int]]:
+    conn = connect(path)
+    rows = conn.execute("SELECT charge_id, amount_cents FROM refunds")
+    found = [tuple(row) for row in rows]
+    conn.close()
+    return found
+
+
+@pytest.mark.usefixtures("agent_asks_for_approval")
+def test_rejecting_moves_no_money(path: Path) -> None:
+    main.main(["run", "1"], path)
+    assert main.main(["reject", "1"], path) == 0
+    assert refunds(path) == []
+
+
 def test_init_will_not_overwrite(path: Path) -> None:
     assert main.main(["init"], path) == 1
 
@@ -51,8 +66,12 @@ def test_a_run_files_a_request_that_a_person_can_approve(
 
     assert main.main(["approve", "1"], path) == 0
     assert statuses(path) == ["approved"]
+    assert refunds(path) == [(1002, 4999)]
+    assert "We have refunded 49.99 for order 101." in capsys.readouterr().out
     assert main.main(["reject", "1"], path) == 1
+    assert main.main(["approve", "1"], path) == 1
     assert statuses(path) == ["approved"]
+    assert refunds(path) == [(1002, 4999)]
 
 
 @pytest.mark.usefixtures("agent_asks_for_approval")

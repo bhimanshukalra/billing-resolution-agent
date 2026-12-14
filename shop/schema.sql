@@ -29,10 +29,12 @@ CREATE TABLE tickets (
     created_at  TEXT NOT NULL
 ) STRICT;
 
--- The unique key stops a retry refunding twice. Nothing here stops refunds
--- exceeding the charge; refund_charge must check that.
+-- The unique key stops a retry refunding twice, and each approval pays once.
+-- Nothing here stops refunds exceeding the charge, or checks that the approval
+-- matches; refund_charge must do both.
 CREATE TABLE refunds (
     id              INTEGER PRIMARY KEY,
+    approval_id     INTEGER NOT NULL UNIQUE REFERENCES approvals (id),
     charge_id       INTEGER NOT NULL REFERENCES charges (id),
     amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0),
     idempotency_key TEXT NOT NULL UNIQUE,

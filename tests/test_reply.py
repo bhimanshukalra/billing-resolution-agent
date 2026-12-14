@@ -2,6 +2,7 @@ import sqlite3
 from collections.abc import Iterator
 
 import pytest
+from conftest import add_refund
 
 from agent.outcomes import Outcome, RunResult
 from agent.reply import HANDOVER, draft_reply
@@ -79,9 +80,6 @@ def test_unfinished_runs_hand_over(db: sqlite3.Connection, outcome: Outcome) -> 
 
 
 def test_earlier_refunds_are_mentioned(db: sqlite3.Connection) -> None:
-    db.execute(
-        "INSERT INTO refunds (charge_id, amount_cents, idempotency_key, created_at)"
-        " VALUES (2001, 5, 'a', '2026-11-05T09:00:00Z')"
-    )
+    add_refund(db, 2001, 5, "a")
     reply = reply_for(db, 2, RunResult(Outcome.REFUSED, "x"))
     assert "0.05 already refunded" in reply

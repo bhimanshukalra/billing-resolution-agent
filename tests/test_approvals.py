@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from conftest import add_refund
 
 from shop.approvals import create_approval, decide, pending_approvals
 from shop.db import connect, create_tables
@@ -65,10 +66,7 @@ def test_impossible_requests_are_not_recorded(
 
 
 def test_cannot_ask_for_more_than_is_left(db: sqlite3.Connection) -> None:
-    db.execute(
-        "INSERT INTO refunds (charge_id, amount_cents, idempotency_key, created_at)"
-        " VALUES (1002, 4000, 'a', '2026-11-03T08:00:00Z')"
-    )
+    add_refund(db, 1002, 4000, "a")
     with pytest.raises(ValueError):
         create_approval(db, "run-1", 1, 1002, 1000)
 
