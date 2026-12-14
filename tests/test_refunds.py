@@ -305,3 +305,83 @@ def test_simultaneous_refunds_of_one_order_pay_once(
         list(pool.map(attempt, ids))
 
     assert len(refunded(db)) == 1
+
+
+DELIVERED = (
+    "UPDATE deliveries SET status = 'delivered',"
+    " delivered_at = '2026-11-20T12:00:00Z' WHERE order_id = "
+)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "INSERT INTO cancellations VALUES (101, '2026-11-03T09:00:00Z')",
+        DELIVERED + "101",
+        (
+            "UPDATE deliveries SET shipped_at = '2026-11-02T18:00:00Z'"
+            " WHERE order_id = 101"
+        ),
+        "DELETE FROM deliveries WHERE order_id = 101",
+    ],
+)
+def test_order_records_that_changed_after_approval(
+    db: sqlite3.Connection, change: str
+) -> None:
+    approval_id = approved(db)
+    db.execute(change)
+    db.commit()
+    with pytest.raises(RefundRefused, match="changed"):
+        pay(db, approval_id)
+    assert refunded(db) == []
+
+
+@pytest.mark.parametrize(
+    ("ticket_id", "charge_id", "amount", "change"),
+    [
+        (6, 6001, 6400, DELIVERED + "601"),  # the lost parcel turns up
+        (7, 7001, 8800, None),  # nothing is due on a delivered parcel
+        (3, 3001, 7900, "DELETE FROM cancellations WHERE order_id = 301"),
+        (
+            4,
+            4001,
+            11000,
+            (
+                "UPDATE cancellations SET cancelled_at = '2026-11-06T12:00:00Z'"
+                " WHERE order_id = 401"
+            ),
+        ),
+    ],
+)
+def test_a_refund_is_not_paid_once_its_grounds_are_gone(
+    db: sqlite3.Connection,
+    ticket_id: int,
+    charge_id: int,
+    amount: int,
+    change: str | None,
+) -> None:
+    if change is None:  # the policy stops this one before it can be approved
+        with pytest.raises(ValueError, match="policy"):
+            create_approval(db, "run", ticket_id, charge_id, amount, now=NOW)
+        return
+    approval_id = create_approval(db, "run", ticket_id, charge_id, amount, now=NOW)
+    decide(db, approval_id["id"], True, now=NOW)
+    db.execute(change)
+    db.commit()
+    with pytest.raises(RefundRefused, match="changed"):
+        pay(
+            db,
+            approval_id["id"],
+            charge_id=charge_id,
+            amount=amount,
+            ticket_id=ticket_id,
+        )
+    assert refunded(db) == []
+
+
+def test_records_of_another_order_do_not_block(db: sqlite3.Connection) -> None:
+    approval_id = approved(db)
+    db.execute(DELIVERED + "601")
+    db.commit()
+    pay(db, approval_id)
+    assert refunded(db) == [(1001, 4999)]

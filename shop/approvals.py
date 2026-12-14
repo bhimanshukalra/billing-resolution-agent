@@ -14,7 +14,7 @@ def timestamp(time: datetime) -> str:
 
 
 def order_state(conn: sqlite3.Connection, charge_id: int) -> str:
-    """The order behind a charge, with every charge on it and what was refunded.
+    """The order behind a charge: its charges, refunds, cancellation and delivery.
 
     A refund is only carried out if this still reads the same as when it was
     asked for.
@@ -23,11 +23,16 @@ def order_state(conn: sqlite3.Connection, charge_id: int) -> str:
         """
         SELECT orders.id, orders.customer_id, orders.total_cents,
                charges.id, charges.amount_cents,
-               COALESCE(SUM(refunds.amount_cents), 0)
+               COALESCE(SUM(refunds.amount_cents), 0),
+               cancellations.cancelled_at,
+               deliveries.status, deliveries.shipped_at,
+               deliveries.delivered_at, deliveries.signed_by
         FROM charges AS asked
         JOIN orders ON orders.id = asked.order_id
         JOIN charges ON charges.order_id = orders.id
         LEFT JOIN refunds ON refunds.charge_id = charges.id
+        LEFT JOIN cancellations ON cancellations.order_id = orders.id
+        LEFT JOIN deliveries ON deliveries.order_id = orders.id
         WHERE asked.id = ?
         GROUP BY charges.id
         ORDER BY charges.id

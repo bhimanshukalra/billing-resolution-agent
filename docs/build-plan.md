@@ -87,7 +87,7 @@ simultaneous resumes refund once.
 - [x] **5.4** Cancelled but charged: refund in full, in part, or refuse, using the policy
 - [x] **5.5** Never arrived: refund or hand over, using delivery records
 - [x] **5.6** Ask the customer when information is missing
-- [ ] **5.7** Extend the approval recheck to cancellation and delivery changes
+- [x] **5.7** Extend the approval recheck to cancellation and delivery changes
 
 **Done when:** each complaint type reaches the right end state on seeded cases, and every phase 3
 and 4 safety test still passes.

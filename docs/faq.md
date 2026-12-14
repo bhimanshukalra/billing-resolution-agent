@@ -113,6 +113,6 @@ It moves no money. It reports the refund already made, so the caller is not told
 <details>
 <summary>What if the order changes after the approval?</summary>
 
-The refund is refused. The approval stores the order, its charges and their refunds as they were when it was requested, and they are compared again in the same transaction as the refund. This also stops both charges of a duplicate being refunded from two approvals requested together.
+The refund is refused. The approval stores the order, its charges and their refunds, and its cancellation and delivery records, as they were when it was requested, and they are compared again in the same transaction as the refund. So a parcel that turns up after approval was asked for is not refunded. This also stops both charges of a duplicate being refunded from two approvals requested together.
 
 </details>

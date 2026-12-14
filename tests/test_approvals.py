@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -5,7 +6,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from conftest import add_refund
 
-from shop.approvals import create_approval, decide, pending_approvals
+from shop.approvals import (
+    create_approval,
+    decide,
+    order_state,
+    pending_approvals,
+)
 from shop.db import connect, create_tables
 from shop.seed import seed
 
@@ -34,7 +40,7 @@ def test_records_what_is_to_be_approved(db: sqlite3.Connection) -> None:
         "customer_id": 1,
         "charge_id": 1002,
         "amount_cents": 4999,
-        "order_state": "[[101, 1, 4999, 1001, 4999, 0], [101, 1, 4999, 1002, 4999, 0]]",
+        "order_state": order_state(db, 1002),
         "status": "pending",
         "created_at": "2026-11-03T09:00:00Z",
         "expires_at": "2026-11-04T09:00:00Z",
@@ -141,3 +147,12 @@ def test_lists_only_what_can_still_be_decided(
     assert pending_approvals(db, now=TOO_LATE) == []
     decide(db, pending, False, now=LATER)
     assert pending_approvals(db, now=LATER) == []
+
+
+def test_the_stored_state_covers_the_order_and_its_records(
+    db: sqlite3.Connection,
+) -> None:
+    records = [None, "in_transit", "2026-11-02T16:00:00Z", None, None]
+    assert json.loads(order_state(db, 1002)) == [
+        [101, 1, 4999, charge, 4999, 0, *records] for charge in (1001, 1002)
+    ]

@@ -20,7 +20,7 @@ arrived.
 - Every refund, full or partial, of any amount
 
 An approval covers one refund: one run, ticket, customer, charge and amount, before it expires. It
-can be used once. The account, charge and remaining amount are rechecked at the moment of the
+can be used once. The account, charge, remaining amount, cancellation and delivery are rechecked at the moment of the
 refund, and if anything has changed, no money moves.
 
 ## Must never do
