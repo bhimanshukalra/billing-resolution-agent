@@ -48,7 +48,7 @@ def test_a_parcel_marked_delivered_goes_to_a_person(
 def test_the_reason_says_when_code_changed_the_outcome(
     db: sqlite3.Connection,
 ) -> None:
-    assert "handed over" in decide(db, 7, outcome="refused").reason
+    assert "Code changed" in decide(db, 7, outcome="refused").reason
     assert decide(db, 7, outcome="escalated").reason == "Why."
 
 

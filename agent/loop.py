@@ -79,25 +79,35 @@ def check_amount(tools: ReadTools, result: RunResult) -> None:
         )
 
 
-def apply_delivery_rules(tools: ReadTools, result: RunResult) -> RunResult:
-    """Hand a "never arrived" complaint to a person unless the records settle it.
-
-    A refund is checked by its amount. Without one, only a parcel that may still
-    arrive is answered; anything else, such as one marked delivered, is handed over.
-    """
-    if result.complaint != Complaint.NEVER_ARRIVED or result.outcome in (
-        Outcome.NEEDS_APPROVAL,
-        Outcome.ESCALATED,
-    ):
-        return result
-    if run_tool(tools.still_on_its_way):
-        return result
+def change_outcome(result: RunResult, outcome: Outcome) -> RunResult:
+    """Overrule the model, and say in the reason that code did."""
     return replace(
         result,
-        outcome=Outcome.ESCALATED,
-        reason=f"{result.reason} (Code handed over this run: the delivery records "
-        f"do not allow '{result.outcome}'.)",
+        outcome=outcome,
+        reason=f"{result.reason} (Code changed the outcome from "
+        f"'{result.outcome}' to '{outcome}', because of what the records show.)",
     )
+
+
+def apply_rules(tools: ReadTools, result: RunResult) -> RunResult:
+    """Settle what the records decide when the model does not ask for a refund.
+
+    A refund is checked by its amount, and handing over is always allowed.
+    """
+    if result.outcome in (Outcome.NEEDS_APPROVAL, Outcome.ESCALATED):
+        return result
+    match result.complaint:
+        case Complaint.NEVER_ARRIVED if not run_tool(tools.still_on_its_way):
+            # Only a parcel that may still arrive can be answered without a person.
+            return change_outcome(result, Outcome.ESCALATED)
+        case Complaint.CANCELLED if not run_tool(tools.cancellation_on_record):
+            # The customer has to say when and how, so this cannot be refused yet.
+            if result.outcome != Outcome.NEEDS_CUSTOMER_ANSWER:
+                return change_outcome(result, Outcome.NEEDS_CUSTOMER_ANSWER)
+        case Complaint.CANCELLED if result.outcome == Outcome.NEEDS_CUSTOMER_ANSWER:
+            # The cancellation is on record, so there is nothing to ask about it.
+            return change_outcome(result, Outcome.ESCALATED)
+    return result
 
 
 Save = Callable[[State], None]
@@ -234,7 +244,7 @@ def investigate(
                         finished = read_finish(call.function.arguments, charges)
                         if finished.outcome == Outcome.NEEDS_APPROVAL:
                             check_amount(tools, finished)
-                        finished = apply_delivery_rules(tools, finished)
+                        finished = apply_rules(tools, finished)
                         traced["result"] = {"accepted": finished.outcome.value}
                         # The result is stored separately. Leaving the call out
                         # keeps the saved conversation one that can be sent to

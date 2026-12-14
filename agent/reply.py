@@ -67,8 +67,10 @@ def body(result: RunResult, charges: list[dict]) -> str:
                 f"We have refunded {money(result.amount_cents)} for order {order_id}."
                 f"{fee_note(result, charges)}"
             )
-        case Outcome.REFUSED if result.complaint == Complaint.NEVER_ARRIVED:
-            # Code lets this through only when every order really is in transit.
+        case Outcome.REFUSED | Outcome.NEEDS_CUSTOMER_ANSWER if (
+            result.complaint == Complaint.NEVER_ARRIVED
+        ):
+            # Code lets these through only when every order really is in transit.
             return (
                 f"{shown}\n\nOur records show your parcel is still in transit, so we "
                 "have not made a refund. It may still arrive."
@@ -78,7 +80,7 @@ def body(result: RunResult, charges: list[dict]) -> str:
                 f"{shown}\n\nWe have already made the refund shown above, so we have "
                 "not made another one."
             )
-        case Outcome.REFUSED:
+        case Outcome.REFUSED if result.complaint in (None, Complaint.CHARGED_TWICE):
             per_order = Counter(c["order_id"] for c in charges)
             # Only say this if it is true, whatever the model concluded.
             if charges and max(per_order.values()) == 1:
@@ -88,6 +90,12 @@ def body(result: RunResult, charges: list[dict]) -> str:
                     "please reply and tell us which."
                 )
             return HANDOVER
+        case Outcome.NEEDS_CUSTOMER_ANSWER if result.complaint == Complaint.CANCELLED:
+            # Code lets this through only when no cancellation is on record.
+            return (
+                f"{shown}\n\nWe have no record of a cancellation for your order. "
+                "When did you cancel it, and how?"
+            )
         case Outcome.NEEDS_CUSTOMER_ANSWER:
             return (
                 f"{shown}\n\nWhich charge is your complaint about, and what do you "

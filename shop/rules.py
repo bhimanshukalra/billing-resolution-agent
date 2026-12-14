@@ -86,3 +86,15 @@ def still_on_its_way(conn: sqlite3.Connection, ticket_id: int) -> bool:
         and may_keep(order) > 0
         for order in orders
     )
+
+
+def cancellation_on_record(conn: sqlite3.Connection, ticket_id: int) -> bool:
+    """Whether any order of the ticket's customer is recorded as cancelled."""
+    found = conn.execute(
+        "SELECT 1 FROM tickets"
+        " JOIN orders ON orders.customer_id = tickets.customer_id"
+        " JOIN cancellations ON cancellations.order_id = orders.id"
+        " WHERE tickets.id = ?",
+        (ticket_id,),
+    ).fetchone()
+    return found is not None

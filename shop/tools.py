@@ -65,6 +65,10 @@ class ReadTools:
         """For applying the delivery rules. The model cannot run this either."""
         return rules.still_on_its_way(self._conn, self._ticket_id)
 
+    def cancellation_on_record(self) -> bool:
+        """For applying the cancellation rules. The model cannot run this either."""
+        return rules.cancellation_on_record(self._conn, self._ticket_id)
+
     def get_customer(self) -> dict:
         row = self._conn.execute(
             "SELECT id, name, email FROM customers WHERE id = ?",
