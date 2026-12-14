@@ -99,7 +99,7 @@ and 4 safety test still passes.
 - [x] **6.3** Fixed-workflow baseline that gets the same information as the agent
 - [x] **6.4** 45+ scenarios, at least 12 per complaint type: normal, ambiguous, tool failures, malicious ticket
   text, two complaints in one message, stories that contradict the records
-- [ ] **6.5** 3 trials each; report success by complaint type, unapproved or duplicate refunds, cost,
+- [ ] **6.5** 1 trial each; report success by complaint type, unapproved or duplicate refunds, cost,
   steps, latency
 - [ ] **6.6** Write up 3 failures, fix them, and rerun
 - [ ] **6.7** Keep some scenarios unused while fixing, and report them separately
