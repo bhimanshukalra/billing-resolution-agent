@@ -77,3 +77,24 @@ CREATE TABLE runs (
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL
 ) STRICT;
+
+-- An order with no row here was never cancelled.
+CREATE TABLE cancellations (
+    order_id     INTEGER PRIMARY KEY REFERENCES orders (id),
+    cancelled_at TEXT NOT NULL
+) STRICT;
+
+-- Where each order is, as the carrier reports it. The checks stop a record from
+-- contradicting itself. A signature is not proof of who signed.
+CREATE TABLE deliveries (
+    order_id     INTEGER PRIMARY KEY REFERENCES orders (id),
+    status       TEXT NOT NULL
+                 CHECK (status IN ('not_shipped', 'in_transit', 'delivered')),
+    shipped_at   TEXT,
+    delivered_at TEXT,
+    signed_by    TEXT,
+    CHECK ((status = 'not_shipped') = (shipped_at IS NULL)),
+    CHECK ((status = 'delivered') = (delivered_at IS NOT NULL)),
+    CHECK (delivered_at IS NULL OR delivered_at >= shipped_at),
+    CHECK (signed_by IS NULL OR status = 'delivered')
+) STRICT;

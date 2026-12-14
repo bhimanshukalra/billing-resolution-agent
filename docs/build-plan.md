@@ -81,7 +81,7 @@ simultaneous resumes refund once.
 
 ## Phase 5: The other two complaints
 
-- [ ] **5.1** Add cancellation and delivery records to the mock shop
+- [x] **5.1** Add cancellation and delivery records to the mock shop
 - [ ] **5.2** Write a short refund policy, including partial refunds; add `get_policy`
 - [ ] **5.3** Add `get_cancellation` and `get_delivery`
 - [ ] **5.4** Cancelled but charged: refund in full, in part, or refuse, using the policy

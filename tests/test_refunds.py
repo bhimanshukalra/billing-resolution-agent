@@ -109,10 +109,12 @@ def test_an_expired_approval(db: sqlite3.Connection) -> None:
 
 
 def test_an_approval_for_another_ticket(db: sqlite3.Connection) -> None:
-    db.execute("INSERT INTO tickets VALUES (3, 1, 'Me again.', '2026-11-03T08:45:00Z')")
+    db.execute(
+        "INSERT INTO tickets VALUES (99, 1, 'Me again.', '2026-11-03T08:45:00Z')"
+    )
     db.commit()
     with pytest.raises(RefundRefused, match="ticket"):
-        pay(db, approved(db), ticket_id=3)
+        pay(db, approved(db), ticket_id=99)
     assert refunded(db) == []
 
 

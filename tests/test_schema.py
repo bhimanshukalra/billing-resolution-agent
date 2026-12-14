@@ -39,7 +39,7 @@ def add_refund(
     )
 
 
-def test_has_the_seven_tables(db: sqlite3.Connection) -> None:
+def test_has_the_nine_tables(db: sqlite3.Connection) -> None:
     rows = db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     names = {row["name"] for row in rows}
     assert names == {
@@ -50,6 +50,8 @@ def test_has_the_seven_tables(db: sqlite3.Connection) -> None:
         "refunds",
         "approvals",
         "runs",
+        "cancellations",
+        "deliveries",
     }
 
 
@@ -84,3 +86,47 @@ def test_a_refund_needs_an_approval(
 ) -> None:
     with pytest.raises(sqlite3.IntegrityError):
         add_refund(db, 1, 100, "key-1", approval_id=approval_id)
+
+
+SHIPPED, ARRIVED = "2026-01-06T09:00:00Z", "2026-01-08T09:00:00Z"
+
+
+@pytest.mark.parametrize(
+    ("status", "shipped_at", "delivered_at", "signed_by"),
+    [
+        ("lost", SHIPPED, None, None),  # not a status
+        ("not_shipped", SHIPPED, None, None),
+        ("in_transit", None, None, None),
+        ("in_transit", SHIPPED, ARRIVED, None),
+        ("delivered", SHIPPED, None, None),
+        ("delivered", ARRIVED, SHIPPED, None),  # arrived before it left
+        ("in_transit", SHIPPED, None, "A. Person"),
+    ],
+)
+def test_delivery_records_cannot_contradict_themselves(
+    db: sqlite3.Connection,
+    status: str,
+    shipped_at: str | None,
+    delivered_at: str | None,
+    signed_by: str | None,
+) -> None:
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(
+            "INSERT INTO deliveries VALUES (1, ?, ?, ?, ?)",
+            (status, shipped_at, delivered_at, signed_by),
+        )
+
+
+@pytest.mark.parametrize(
+    "insert",
+    [
+        "INSERT INTO cancellations VALUES (1, '2026-01-05T12:00:00Z')",
+        "INSERT INTO deliveries VALUES (1, 'not_shipped', NULL, NULL, NULL)",
+    ],
+)
+def test_an_order_has_at_most_one_of_each_record(
+    db: sqlite3.Connection, insert: str
+) -> None:
+    db.execute(insert)
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(insert)
