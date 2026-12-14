@@ -227,3 +227,79 @@ def test_simultaneous_calls_refund_once(
         list(pool.map(attempt, range(2)))
 
     assert refunded(db) == [(1001, 4999)]
+
+
+# Nothing about the order may have changed since the approval was requested.
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE charges SET amount_cents = 6000 WHERE id = 1001",
+        "UPDATE orders SET total_cents = 9998 WHERE id = 101",
+        "INSERT INTO charges VALUES (1003, 101, 4999, '2026-11-03T09:00:00Z')",
+        "DELETE FROM charges WHERE id = 1002",
+    ],
+)
+def test_an_order_that_changed_after_approval(
+    db: sqlite3.Connection, change: str
+) -> None:
+    approval_id = approved(db)
+    db.execute(change)
+    db.commit()
+    with pytest.raises(RefundRefused, match="changed"):
+        pay(db, approval_id)
+    assert refunded(db) == []
+
+
+def test_an_order_that_changed_before_the_decision(db: sqlite3.Connection) -> None:
+    approval_id = ask(db)
+    db.execute("UPDATE orders SET total_cents = 9998 WHERE id = 101")
+    db.commit()
+    decide(db, approval_id, True, now=NOW)
+    with pytest.raises(RefundRefused, match="changed"):
+        pay(db, approval_id)
+
+
+def test_both_halves_of_a_duplicate_are_not_refunded(db: sqlite3.Connection) -> None:
+    first, second = approved(db, charge_id=1001), approved(db, charge_id=1002)
+    pay(db, first, charge_id=1001, key="a")
+    with pytest.raises(RefundRefused, match="changed"):
+        pay(db, second, charge_id=1002, key="b")
+    assert refunded(db) == [(1001, 4999)]
+
+
+def test_a_change_to_another_order_does_not_block(db: sqlite3.Connection) -> None:
+    approval_id = approved(db)
+    db.execute("INSERT INTO orders VALUES (102, 1, 100, '2026-11-03T09:00:00Z')")
+    db.execute("INSERT INTO charges VALUES (1020, 102, 100, '2026-11-03T09:00:01Z')")
+    db.commit()
+    pay(db, approval_id)
+    assert refunded(db) == [(1001, 4999)]
+
+
+def test_simultaneous_refunds_of_one_order_pay_once(
+    path: Path, db: sqlite3.Connection
+) -> None:
+    ids = {1001: approved(db, charge_id=1001), 1002: approved(db, charge_id=1002)}
+    start = Barrier(2)
+
+    def attempt(charge_id: int) -> None:
+        conn = connect(path)
+        start.wait()
+        try:
+            pay(
+                conn,
+                ids[charge_id],
+                charge_id=charge_id,
+                key=str(charge_id),
+            )
+        except RefundRefused:
+            pass
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(attempt, ids))
+
+    assert len(refunded(db)) == 1

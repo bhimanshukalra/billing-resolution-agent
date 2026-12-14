@@ -34,6 +34,7 @@ def test_records_what_is_to_be_approved(db: sqlite3.Connection) -> None:
         "customer_id": 1,
         "charge_id": 1002,
         "amount_cents": 4999,
+        "order_state": "[[101, 1, 4999, 1001, 4999, 0], [101, 1, 4999, 1002, 4999, 0]]",
         "status": "pending",
         "created_at": "2026-11-03T09:00:00Z",
         "expires_at": "2026-11-04T09:00:00Z",
@@ -67,6 +68,7 @@ def test_impossible_requests_are_not_recorded(
 
 def test_cannot_ask_for_more_than_is_left(db: sqlite3.Connection) -> None:
     add_refund(db, 1002, 4000, "a")
+    db.commit()
     with pytest.raises(ValueError):
         create_approval(db, "run-1", 1, 1002, 1000)
 

@@ -49,6 +49,7 @@ CREATE TABLE approvals (
     customer_id  INTEGER NOT NULL REFERENCES customers (id),
     charge_id    INTEGER NOT NULL REFERENCES charges (id),
     amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+    order_state  TEXT NOT NULL,  -- the order and its charges when this was asked
     status       TEXT NOT NULL DEFAULT 'pending'
                  CHECK (status IN ('pending', 'approved', 'rejected')),
     created_at   TEXT NOT NULL,

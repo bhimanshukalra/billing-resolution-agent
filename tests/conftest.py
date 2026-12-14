@@ -8,9 +8,9 @@ def add_refund(
     """Put a past refund straight into the database, with the approval it needs."""
     approval_id = conn.execute(
         "INSERT INTO approvals (run_id, ticket_id, customer_id, charge_id,"
-        " amount_cents, status, created_at, expires_at)"
+        " amount_cents, order_state, status, created_at, expires_at)"
         " SELECT ?, tickets.id, tickets.customer_id, charges.id, charges.amount_cents,"
-        " 'approved', '2026-11-03T08:00:00Z', '2026-11-04T08:00:00Z'"
+        " '', 'approved', '2026-11-03T08:00:00Z', '2026-11-04T08:00:00Z'"
         " FROM charges"
         " JOIN orders ON orders.id = charges.order_id"
         " JOIN tickets ON tickets.customer_id = orders.customer_id"

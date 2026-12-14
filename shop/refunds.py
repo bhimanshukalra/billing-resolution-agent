@@ -8,7 +8,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from shop.approvals import timestamp
+from shop.approvals import order_state, timestamp
 
 MAX_SQLITE_INT = 2**63 - 1
 
@@ -115,6 +115,8 @@ def refund_charge(
         remaining = charge["amount_cents"] - refunded
         if request.amount_cents > remaining:
             raise RefundRefused(f"only {remaining} cents remain on this charge")
+        if order_state(conn, request.charge_id) != approval["order_state"]:
+            raise RefundRefused("the order has changed since approval was requested")
 
         refund_id = conn.execute(
             "INSERT INTO refunds (approval_id, charge_id, amount_cents,"

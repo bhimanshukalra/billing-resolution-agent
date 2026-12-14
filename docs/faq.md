@@ -90,7 +90,7 @@ Earlier refunds on the charge are added up, and a new one must fit in what remai
 <details>
 <summary>What does refund_charge not protect against?</summary>
 
-It refunds only what a person approved, but does not check that the person judged well: if both charges of a duplicate are approved, both are refunded.
+It refunds only what a person approved, but does not check that the person judged well. A wrong approval for a legitimate charge is still paid.
 
 </details>
 
@@ -107,5 +107,12 @@ An approval that exists, was approved by a person, has not expired or been used,
 <summary>Why does a retry succeed after the approval has expired?</summary>
 
 It moves no money. It reports the refund already made, so the caller is not told that a payment failed when it did not.
+
+</details>
+
+<details>
+<summary>What if the order changes after the approval?</summary>
+
+The refund is refused. The approval stores the order, its charges and their refunds as they were when it was requested, and they are compared again in the same transaction as the refund. This also stops both charges of a duplicate being refunded from two approvals requested together.
 
 </details>

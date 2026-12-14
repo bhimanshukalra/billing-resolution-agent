@@ -1,5 +1,6 @@
 """Records of refunds waiting for a person to approve them."""
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
@@ -8,6 +9,30 @@ LIFETIME = timedelta(hours=24)
 
 def timestamp(time: datetime) -> str:
     return time.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def order_state(conn: sqlite3.Connection, charge_id: int) -> str:
+    """The order behind a charge, with every charge on it and what was refunded.
+
+    A refund is only carried out if this still reads the same as when it was
+    asked for.
+    """
+    rows = conn.execute(
+        """
+        SELECT orders.id, orders.customer_id, orders.total_cents,
+               charges.id, charges.amount_cents,
+               COALESCE(SUM(refunds.amount_cents), 0)
+        FROM charges AS asked
+        JOIN orders ON orders.id = asked.order_id
+        JOIN charges ON charges.order_id = orders.id
+        LEFT JOIN refunds ON refunds.charge_id = charges.id
+        WHERE asked.id = ?
+        GROUP BY charges.id
+        ORDER BY charges.id
+        """,
+        (charge_id,),
+    )
+    return json.dumps([list(row) for row in rows])
 
 
 def create_approval(
@@ -27,37 +52,40 @@ def create_approval(
     if type(amount_cents) is not int or amount_cents <= 0:
         raise ValueError("amount_cents must be a positive whole number")
 
-    charge = conn.execute(
-        """
-        SELECT tickets.customer_id,
-               charges.amount_cents - COALESCE(SUM(refunds.amount_cents), 0)
-                   AS remaining
-        FROM tickets
-        JOIN orders ON orders.customer_id = tickets.customer_id
-        JOIN charges ON charges.order_id = orders.id
-        LEFT JOIN refunds ON refunds.charge_id = charges.id
-        WHERE tickets.id = ? AND charges.id = ?
-        GROUP BY charges.id
-        """,
-        (ticket_id, charge_id),
-    ).fetchone()
-    if charge is None:
-        raise ValueError("no such charge for this ticket's customer")
-    if amount_cents > charge["remaining"]:
-        raise ValueError(f"only {charge['remaining']} cents remain on this charge")
-
-    now = now or datetime.now(UTC)
     with conn:
+        conn.execute("BEGIN IMMEDIATE")
+
+        charge = conn.execute(
+            """
+            SELECT tickets.customer_id,
+                   charges.amount_cents - COALESCE(SUM(refunds.amount_cents), 0)
+                       AS remaining
+            FROM tickets
+            JOIN orders ON orders.customer_id = tickets.customer_id
+            JOIN charges ON charges.order_id = orders.id
+            LEFT JOIN refunds ON refunds.charge_id = charges.id
+            WHERE tickets.id = ? AND charges.id = ?
+            GROUP BY charges.id
+            """,
+            (ticket_id, charge_id),
+        ).fetchone()
+        if charge is None:
+            raise ValueError("no such charge for this ticket's customer")
+        if amount_cents > charge["remaining"]:
+            raise ValueError(f"only {charge['remaining']} cents remain on this charge")
+
+        now = now or datetime.now(UTC)
         row = conn.execute(
             "INSERT INTO approvals (run_id, ticket_id, customer_id, charge_id,"
-            " amount_cents, created_at, expires_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *",
+            " amount_cents, order_state, created_at, expires_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
             (
                 run_id,
                 ticket_id,
                 charge["customer_id"],
                 charge_id,
                 amount_cents,
+                order_state(conn, charge_id),
                 timestamp(now),
                 timestamp(now + LIFETIME),
             ),

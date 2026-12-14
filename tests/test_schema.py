@@ -17,8 +17,8 @@ def db() -> Iterator[sqlite3.Connection]:
     for run_id in ("run-1", "run-2"):
         conn.execute(
             "INSERT INTO approvals (run_id, ticket_id, customer_id, charge_id,"
-            " amount_cents, created_at, expires_at) VALUES"
-            " (?, 1, 1, 1, 2500, '2026-01-05T11:00:00Z', '2026-01-06T11:00:00Z')",
+            " amount_cents, order_state, created_at, expires_at) VALUES"
+            " (?, 1, 1, 1, 2500, '', '2026-01-05T11:00:00Z', '2026-01-06T11:00:00Z')",
             (run_id,),
         )
     yield conn
