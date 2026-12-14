@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import type { RunView, Status, Ticket } from "./types.ts";
 
-const OUTCOMES = {
+const OUTCOMES: Record<Status, string> = {
   needs_approval: "Ask for a refund",
   refunded: "Refunded",
   refused: "Refuse the refund",
@@ -11,10 +12,10 @@ const OUTCOMES = {
 };
 
 // Money arrives as whole cents.
-const money = (cents) => (cents / 100).toFixed(2);
-const date = (value) => (value ? value.slice(0, 16).replace("T", " ") : "—");
+const money = (cents: number) => (cents / 100).toFixed(2);
+const date = (value: string | null) => (value ? value.slice(0, 16).replace("T", " ") : "—");
 
-async function call(path, body) {
+async function call<T>(path: string, body?: object): Promise<T> {
   const response = await fetch(
     path,
     body && {
@@ -28,35 +29,35 @@ async function call(path, body) {
     const detail = typeof data.detail === "string" ? data.detail : "";
     throw new Error(detail || `The server answered ${response.status}.`);
   }
-  return data;
+  return data as T;
 }
 
 export default function App() {
-  const [tickets, setTickets] = useState([]);
-  const [chosen, setChosen] = useState(null);
-  const [view, setView] = useState(null);
+  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [chosen, setChosen] = useState<number>();
+  const [view, setView] = useState<RunView | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    call("/api/tickets")
+    call<Ticket[]>("/api/tickets")
       .then((found) => {
         setTickets(found);
         setChosen(found[0]?.id);
       })
-      .catch((problem) => setError(problem.message));
+      .catch((problem: Error) => setError(problem.message));
   }, []);
 
-  async function act(doing, request) {
+  async function act(doing: string, request: () => Promise<RunView>) {
     setBusy(doing);
     setError("");
     try {
       setView(await request());
     } catch (problem) {
-      setError(problem.message);
+      setError((problem as Error).message);
       // A refused decision may mean the run has moved on, so show it as it is.
       if (view) {
-        call(`/api/runs/${view.run.id}`).then(setView).catch(() => {});
+        call<RunView>(`/api/runs/${view.run.id}`).then(setView).catch(() => {});
       }
     } finally {
       setBusy("");
@@ -100,7 +101,7 @@ export default function App() {
           className="primary"
           disabled={!ticket || !!busy}
           onClick={() =>
-            act("Investigating…", () => call("/api/runs", { ticket_id: chosen }))
+            act("Investigating…", () => call<RunView>("/api/runs", { ticket_id: chosen }))
           }
         >
           Investigate
@@ -127,19 +128,25 @@ export default function App() {
   );
 }
 
-function Proposal({ view, busy, act }) {
+interface ProposalProps {
+  view: RunView;
+  busy: string;
+  act: (doing: string, request: () => Promise<RunView>) => void;
+}
+
+function Proposal({ view, busy, act }: ProposalProps) {
   const { run, approval, message } = view;
 
-  const decide = (approve) =>
+  const decide = (approve: boolean) =>
     act(approve ? "Approving…" : "Rejecting…", () =>
-      call(`/api/approvals/${approval.id}/decision`, { approve }),
+      call<RunView>(`/api/approvals/${approval!.id}/decision`, { approve }),
     );
 
   return (
     <section>
       <h2>Proposed action</h2>
       <p className="outcome">
-        {OUTCOMES[run.status] ?? run.status}
+        {OUTCOMES[run.status]}
         {approval &&
           ` — ${money(approval.amount_cents)} from charge ${approval.charge_id}`}
       </p>
@@ -170,7 +177,13 @@ function Proposal({ view, busy, act }) {
   );
 }
 
-function Table({ title, columns, rows }) {
+interface TableProps {
+  title: string;
+  columns: string[];
+  rows: ReactNode[][];
+}
+
+function Table({ title, columns, rows }: TableProps) {
   return (
     <div className="scroll">
       <table>
@@ -198,7 +211,7 @@ function Table({ title, columns, rows }) {
   );
 }
 
-function Evidence({ view }) {
+function Evidence({ view }: { view: RunView }) {
   return (
     <section>
       <h2>Evidence</h2>
@@ -236,9 +249,9 @@ function Evidence({ view }) {
   );
 }
 
-function Trace({ view }) {
+function Trace({ view }: { view: RunView }) {
   const { trace, totals, run } = view;
-  const cost = (value) => (value === null ? "cost unknown" : `$${value.toFixed(6)}`);
+  const cost = (value: number | null) => (value === null ? "cost unknown" : `$${value.toFixed(6)}`);
 
   return (
     <section>
