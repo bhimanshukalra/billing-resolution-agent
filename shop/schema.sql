@@ -69,6 +69,7 @@ CREATE TABLE runs (
     messages     TEXT NOT NULL DEFAULT '[]',  -- the conversation, as JSON
     steps        INTEGER NOT NULL DEFAULT 0,  -- model calls made
     tokens       INTEGER NOT NULL DEFAULT 0,
+    trace        TEXT NOT NULL DEFAULT '[]',  -- one entry per model call, as JSON
     reason       TEXT,
     charge_id    INTEGER,
     amount_cents INTEGER,

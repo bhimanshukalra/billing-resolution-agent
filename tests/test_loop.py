@@ -74,7 +74,11 @@ class FakeClient:
             raise message
         return SimpleNamespace(
             choices=[SimpleNamespace(message=message)],
-            usage=SimpleNamespace(total_tokens=self.tokens_per_call),
+            usage=SimpleNamespace(
+                total_tokens=self.tokens_per_call,
+                prompt_tokens=self.tokens_per_call - 20,
+                completion_tokens=20,
+            ),
         )
 
 

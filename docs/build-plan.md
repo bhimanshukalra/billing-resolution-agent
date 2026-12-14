@@ -74,7 +74,7 @@ wrong-amount approval, or for an account that changed after approval.
 
 - [x] **4.1** Save state after every step
 - [x] **4.2** Resume a stopped run
-- [ ] **4.3** Trace each step: model, tool, input, result, tokens, cost, latency
+- [x] **4.3** Trace each step: model, tool, input, result, tokens, cost, latency
 
 **Done when:** killing the process at any step and resuming never refunds twice, and two
 simultaneous resumes refund once.

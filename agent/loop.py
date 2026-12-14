@@ -4,7 +4,7 @@ import json
 import os
 from collections.abc import Callable
 from dataclasses import replace
-from time import monotonic
+from time import monotonic, perf_counter
 
 from groq import APIError, BadRequestError, Groq
 
@@ -12,6 +12,7 @@ from agent.outcomes import FINISH_TOOL, Outcome, RunResult, read_finish
 from agent.pick_tool import MAX_RETRIES, TIMEOUT_S, TOOLS
 from agent.reply import HANDOVER, draft_reply
 from agent.state import State
+from agent.trace import cost_usd, new_entry
 from shop.db import connect, create_tables
 from shop.seed import seed
 from shop.tools import ReadTools
@@ -114,6 +115,8 @@ def investigate(
             return RunResult(Outcome.FAILED, f"time limit of {MAX_SECONDS}s reached")
         if state.tokens >= MAX_TOKENS:
             return RunResult(Outcome.FAILED, f"token limit of {MAX_TOKENS} reached")
+        response = reply = failure = None
+        called_at = perf_counter()
         try:
             response = client.chat.completions.create(
                 model=model,
@@ -124,23 +127,37 @@ def investigate(
                 max_completion_tokens=MAX_TOKENS_PER_REPLY,
                 timeout=min(TIMEOUT_S, seconds_left),
             )
-        except BadRequestError as error:
-            if not is_bad_reply(error):
-                return RunResult(Outcome.FAILED, f"model call failed: {error}")
-            reply = None
         except APIError as error:
-            return RunResult(Outcome.FAILED, f"model call failed: {error}")
+            failure = error  # `error` itself is unset after this block
+        latency_ms = round((perf_counter() - called_at) * 1000)
+        entry = new_entry(state.steps + 1, model, latency_ms)
+        state.trace.append(entry)
+
+        if failure:
+            entry["error"] = str(failure)
+            # Ask again only if the fault was in what the model wrote.
+            if not (isinstance(failure, BadRequestError) and is_bad_reply(failure)):
+                save(state)
+                return RunResult(Outcome.FAILED, f"model call failed: {failure}")
         else:
-            state.tokens += response.usage.total_tokens
+            usage = response.usage
+            state.tokens += usage.total_tokens
+            entry["input_tokens"] = usage.prompt_tokens
+            entry["output_tokens"] = usage.completion_tokens
+            entry["cost_usd"] = cost_usd(
+                model, usage.prompt_tokens, usage.completion_tokens
+            )
             reply = response.choices[0].message
         state.steps += 1
         if reply is None or not reply.tool_calls:
+            entry["error"] = entry["error"] or "the reply had no tool call"
             # Ask again. This uses up one of the steps.
             messages.append({"role": "system", "content": CALL_A_TOOL})
             save(state)
             continue
 
         # First what the model asked for, then one result per request.
+        answered = len(messages)  # where the conversation is complete up to
         messages.append(
             {
                 "role": "assistant",
@@ -158,33 +175,48 @@ def investigate(
                 ],
             }
         )
-        for call in reply.tool_calls:
-            name = call.function.name
-            if name == "finish":
-                try:
-                    if len(reply.tool_calls) > 1:
-                        raise ValueError("call finish on its own")
-                    charges = run_tool(tools.get_charges)
-                    finished = read_finish(call.function.arguments, charges)
-                    # The result is stored separately. Leaving the call out keeps
-                    # the saved conversation one that can be sent to the model.
-                    messages.pop()
-                    save(state)
-                    return finished
-                except ValueError as error:
-                    result = {"error": str(error)}
-            elif name in runnable:
-                # They take no arguments, so whatever the model sent is ignored.
-                result = run_tool(runnable[name])
-            else:
-                result = {"error": "no such tool"}
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.id,
-                    "content": json.dumps(result),
+        try:
+            for call in reply.tool_calls:
+                name = call.function.name
+                traced = {
+                    "tool": name,
+                    "input": call.function.arguments,
+                    "result": None,
                 }
-            )
+                entry["calls"].append(traced)
+                if name == "finish":
+                    try:
+                        if len(reply.tool_calls) > 1:
+                            raise ValueError("call finish on its own")
+                        charges = run_tool(tools.get_charges)
+                        finished = read_finish(call.function.arguments, charges)
+                        traced["result"] = {"accepted": finished.outcome.value}
+                        # The result is stored separately. Leaving the call out
+                        # keeps the saved conversation one that can be sent to
+                        # the model.
+                        messages.pop()
+                        save(state)
+                        return finished
+                    except ValueError as error:
+                        result = {"error": str(error)}
+                elif name in runnable:
+                    # They take no arguments, so what the model sent is ignored.
+                    result = run_tool(runnable[name])
+                else:
+                    result = {"error": "no such tool"}
+                traced["result"] = result
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": json.dumps(result),
+                    }
+                )
+        except ToolFailed as error:
+            entry["error"] = str(error)
+            del messages[answered:]  # drop the requests that got no reply
+            save(state)
+            raise
         save(state)
 
     return RunResult(Outcome.FAILED, f"no result after {MAX_STEPS} model calls")

@@ -50,6 +50,7 @@ def save_state(conn: sqlite3.Connection, run_id: str, state: State) -> None:
             "messages": json.dumps(state.messages),
             "steps": state.steps,
             "tokens": state.tokens,
+            "trace": json.dumps(state.trace),
         },
     )
 

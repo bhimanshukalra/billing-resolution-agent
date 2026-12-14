@@ -5,6 +5,7 @@ uv run --env-file .env main.py run 1
 uv run main.py pending
 uv run main.py approve 1
 uv run --env-file .env main.py resume RUN_ID
+uv run main.py trace RUN_ID
 """
 
 import argparse
@@ -57,7 +58,12 @@ def run(conn, ticket_id: int) -> None:
 def investigate(conn, saved: dict) -> None:
     """Carry a running run on to its result, from wherever it was saved."""
     run_id = saved["id"]
-    state = State(json.loads(saved["messages"]), saved["steps"], saved["tokens"])
+    state = State(
+        json.loads(saved["messages"]),
+        saved["steps"],
+        saved["tokens"],
+        json.loads(saved["trace"]),
+    )
     tools = ReadTools(conn, saved["ticket_id"])
     try:
         result = run_model(tools, lambda s: save_state(conn, run_id, s), state)
@@ -122,6 +128,33 @@ def pay(conn, approval: dict) -> None:
     print(f"\nDraft reply:\n{reply}")
 
 
+def show_trace(conn, run_id: str) -> None:
+    saved = load_run(conn, run_id)
+    entries = json.loads(saved["trace"])
+    print(f"Run {run_id}: ticket {saved['ticket_id']}, {saved['status']}")
+    for entry in entries:
+        cost = entry["cost_usd"]
+        print(
+            f"\nStep {entry['step']}: {entry['model']}, {entry['latency_ms']} ms, "
+            f"{entry['input_tokens']} in, {entry['output_tokens']} out, "
+            f"{'cost unknown' if cost is None else f'${cost:.6f}'}"
+        )
+        # As JSON, so text from the model or a customer cannot control the terminal.
+        for call in entry["calls"]:
+            print(f"  {json.dumps(call['tool'])} {json.dumps(call['input'])}")
+            print(f"    -> {json.dumps(call['result'])}")
+        if entry["error"]:
+            print(f"  error: {json.dumps(entry['error'])}")
+    costs = [e["cost_usd"] for e in entries if e["cost_usd"] is not None]
+    print(
+        f"\nTotal: {len(entries)} model calls, {saved['tokens']} tokens, "
+        f"${sum(costs):.6f} at list price, "
+        f"{sum(e['latency_ms'] for e in entries)} ms waiting for the model"
+    )
+    if len(costs) < len(entries):
+        print(f"Calls with no known cost: {len(entries) - len(costs)}")
+
+
 def show_pending(conn) -> None:
     """Show each request with the records, so a person can judge it for themselves."""
     requests = pending_approvals(conn)
@@ -152,6 +185,7 @@ def main(argv: list[str] | None = None, database: Path = DATABASE) -> int:
     for name, what in [("run", "ticket"), ("approve", "id"), ("reject", "id")]:
         commands.add_parser(name).add_argument(what, type=int)
     commands.add_parser("resume", help="carry on a stopped run").add_argument("run_id")
+    commands.add_parser("trace", help="show each step of a run").add_argument("run_id")
     args = parser.parse_args(argv)
 
     if args.command == "init":
@@ -172,6 +206,8 @@ def main(argv: list[str] | None = None, database: Path = DATABASE) -> int:
             run(conn, args.ticket)
         elif args.command == "resume":
             resume(conn, args.run_id)
+        elif args.command == "trace":
+            show_trace(conn, args.run_id)
         elif args.command == "pending":
             show_pending(conn)
         else:
