@@ -1,7 +1,7 @@
 [project]
 name = "billing-resolution-agent"
 version = "0.1.0"
-description = "Add your description here"
+description = "Billing complaint agent that proposes refunds and waits for human approval"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
